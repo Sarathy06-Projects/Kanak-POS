@@ -1,0 +1,247 @@
+-- Force RLS so even table owners cannot accidentally bypass when role switches,
+-- and grant restricted app role access to public schema tables.
+GRANT USAGE ON SCHEMA public TO restaurantos_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO restaurantos_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO restaurantos_app;
+
+ALTER TABLE public.restaurants FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_memberships FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.categories FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.menu_items FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.bills FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.bill_items FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.print_jobs FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_subscriptions FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_accounts FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_numbers FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_credentials FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_templates FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.receipt_links FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_messages FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.whatsapp_webhook_events FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.message_usage FORCE ROW LEVEL SECURITY;
+
+-- Concurrency-safe, tenant-scoped atomic bill number allocator.
+-- Uses SECURITY DEFINER so both OWNER and CASHIER roles can allocate the next
+-- sequential bill number on finalization without opening direct UPDATE on restaurants.
+CREATE OR REPLACE FUNCTION public.allocate_next_bill_number(p_restaurant_id uuid)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_ctx_tenant text;
+  v_prefix text;
+  v_seq integer;
+BEGIN
+  v_ctx_tenant := nullif(current_setting('app.current_tenant_id', true), '');
+  IF current_user <> 'neondb_owner' AND (v_ctx_tenant IS NULL OR v_ctx_tenant::uuid <> p_restaurant_id) THEN
+    RAISE EXCEPTION 'Tenant context mismatch during bill number allocation';
+  END IF;
+
+  UPDATE public.restaurants
+  SET next_bill_seq = next_bill_seq + 1,
+      updated_at = now()
+  WHERE id = p_restaurant_id
+  RETURNING bill_prefix, next_bill_seq - 1 INTO v_prefix, v_seq;
+
+  IF v_seq IS NULL THEN
+    RAISE EXCEPTION 'Restaurant not found for bill number allocation';
+  END IF;
+
+  RETURN v_prefix || '-' || lpad(v_seq::text, 4, '0');
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.allocate_next_bill_number(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.allocate_next_bill_number(uuid) TO restaurantos_app;
+
+-- Enforce bill immutability at the database level:
+-- 1) DRAFT bills can be edited or finalized (DRAFT -> FINALIZED).
+-- 2) FINALIZED bills CANNOT have amounts, items, or bill_number silently edited.
+--    They can ONLY transition FINALIZED -> CANCELLED by an OWNER (or admin/migration role).
+-- 3) CANCELLED bills are completely immutable.
+CREATE OR REPLACE FUNCTION public.enforce_bill_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status <> 'DRAFT' THEN
+      RAISE EXCEPTION 'Cannot delete a % bill', OLD.status;
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF OLD.status = 'CANCELLED' THEN
+    RAISE EXCEPTION 'Cancelled bills are immutable';
+  END IF;
+
+  IF OLD.status = 'FINALIZED' THEN
+    -- Allow ONLY transition to CANCELLED with immutable financial fields
+    IF NEW.status <> 'CANCELLED' THEN
+      RAISE EXCEPTION 'Finalized bills are immutable and cannot be modified';
+    END IF;
+
+    IF current_user <> 'neondb_owner' AND current_setting('app.current_role', true) <> 'OWNER' THEN
+      RAISE EXCEPTION 'Only restaurant owners can cancel a finalized bill';
+    END IF;
+
+    IF NEW.restaurant_id <> OLD.restaurant_id
+       OR NEW.bill_number IS DISTINCT FROM OLD.bill_number
+       OR NEW.subtotal_paise <> OLD.subtotal_paise
+       OR NEW.discount_type <> OLD.discount_type
+       OR NEW.discount_value_bps <> OLD.discount_value_bps
+       OR NEW.discount_paise <> OLD.discount_paise
+       OR NEW.taxable_paise <> OLD.taxable_paise
+       OR NEW.tax_paise <> OLD.tax_paise
+       OR NEW.cgst_paise <> OLD.cgst_paise
+       OR NEW.sgst_paise <> OLD.sgst_paise
+       OR NEW.round_off_paise <> OLD.round_off_paise
+       OR NEW.total_paise <> OLD.total_paise
+       OR NEW.payment_method <> OLD.payment_method
+       OR NEW.finalized_at IS DISTINCT FROM OLD.finalized_at
+       OR NEW.created_by_user_id <> OLD.created_by_user_id THEN
+      RAISE EXCEPTION 'Cannot alter financial snapshot of a finalized bill during cancellation';
+    END IF;
+
+    RETURN NEW;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_bills_immutability ON public.bills;
+CREATE TRIGGER trg_bills_immutability
+BEFORE UPDATE OR DELETE ON public.bills
+FOR EACH ROW
+EXECUTE FUNCTION public.enforce_bill_immutability();
+
+-- Prevent inserting, modifying, or deleting bill_items once parent bill is FINALIZED or CANCELLED
+CREATE OR REPLACE FUNCTION public.enforce_bill_items_immutability()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_bill_id uuid;
+  v_status text;
+BEGIN
+  v_bill_id := COALESCE(NEW.bill_id, OLD.bill_id);
+  SELECT status INTO v_status FROM public.bills WHERE id = v_bill_id;
+
+  IF v_status IS NOT NULL AND v_status <> 'DRAFT' THEN
+    RAISE EXCEPTION 'Cannot modify line items of a % bill', v_status;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_bill_items_immutability ON public.bill_items;
+CREATE TRIGGER trg_bill_items_immutability
+BEFORE INSERT OR UPDATE OR DELETE ON public.bill_items
+FOR EACH ROW
+EXECUTE FUNCTION public.enforce_bill_items_immutability();
+
+-- Customer-safe public digital receipt lookup by unguessable SHA-256 token hash.
+-- Returns null when missing, expired, or revoked, without exposing tenant IDs or bill UUIDs.
+CREATE OR REPLACE FUNCTION public.get_public_receipt_by_hash(p_token_hash text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_link RECORD;
+  v_bill RECORD;
+  v_rest RECORD;
+  v_items jsonb;
+BEGIN
+  SELECT id, restaurant_id, bill_id, expires_at, revoked_at
+  INTO v_link
+  FROM public.receipt_links
+  WHERE token_hash = p_token_hash
+  LIMIT 1;
+
+  IF NOT FOUND OR v_link.revoked_at IS NOT NULL OR v_link.expires_at < now() THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT bill_number, status, finalized_at, created_at,
+         subtotal_paise, discount_paise, taxable_paise, tax_paise,
+         cgst_paise, sgst_paise, round_off_paise, total_paise,
+         tax_mode_snapshot, tax_label_snapshot, tax_rate_bps_snapshot, split_gst_snapshot,
+         currency, payment_method, customer_name
+  INTO v_bill
+  FROM public.bills
+  WHERE id = v_link.bill_id AND restaurant_id = v_link.restaurant_id
+  LIMIT 1;
+
+  IF NOT FOUND OR v_bill.status = 'DRAFT' THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT name, address, phone, gstin, receipt_footer, receipt_paper_width, timezone
+  INTO v_rest
+  FROM public.restaurants
+  WHERE id = v_link.restaurant_id
+  LIMIT 1;
+
+  SELECT COALESCE(
+    jsonb_agg(
+      jsonb_build_object(
+        'itemName', item_name_snapshot,
+        'unitPricePaise', unit_price_paise_snapshot,
+        'quantity', quantity,
+        'lineTotalPaise', line_total_paise
+      )
+      ORDER BY created_at ASC
+    ),
+    '[]'::jsonb
+  )
+  INTO v_items
+  FROM public.bill_items
+  WHERE bill_id = v_link.bill_id AND restaurant_id = v_link.restaurant_id;
+
+  RETURN jsonb_build_object(
+    'billNumber', v_bill.bill_number,
+    'status', v_bill.status,
+    'finalizedAt', v_bill.finalized_at,
+    'createdAt', v_bill.created_at,
+    'subtotalPaise', v_bill.subtotal_paise,
+    'discountPaise', v_bill.discount_paise,
+    'taxablePaise', v_bill.taxable_paise,
+    'taxPaise', v_bill.tax_paise,
+    'cgstPaise', v_bill.cgst_paise,
+    'sgstPaise', v_bill.sgst_paise,
+    'roundOffPaise', v_bill.round_off_paise,
+    'totalPaise', v_bill.total_paise,
+    'taxMode', v_bill.tax_mode_snapshot,
+    'taxLabel', v_bill.tax_label_snapshot,
+    'taxRateBps', v_bill.tax_rate_bps_snapshot,
+    'splitGst', v_bill.split_gst_snapshot,
+    'currency', v_bill.currency,
+    'paymentMethod', v_bill.payment_method,
+    'customerName', v_bill.customer_name,
+    'restaurantName', v_rest.name,
+    'restaurantAddress', v_rest.address,
+    'restaurantPhone', v_rest.phone,
+    'restaurantGstin', v_rest.gstin,
+    'receiptFooter', v_rest.receipt_footer,
+    'receiptPaperWidth', v_rest.receipt_paper_width,
+    'timezone', v_rest.timezone,
+    'expiresAt', v_link.expires_at,
+    'items', v_items
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_public_receipt_by_hash(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_public_receipt_by_hash(text) TO restaurantos_app;
+GRANT EXECUTE ON FUNCTION public.get_public_receipt_by_hash(text) TO neondb_owner;

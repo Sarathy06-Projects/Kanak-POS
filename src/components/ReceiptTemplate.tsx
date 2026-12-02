@@ -1,0 +1,258 @@
+import { bpsToPercentString, formatDateTimeInTz, formatMoney } from '../lib/currency';
+import type { Bill, BillItem, PaperWidth, ReceiptAlignment, Restaurant } from '../lib/types';
+
+interface ReceiptTemplateProps {
+  restaurant: Restaurant;
+  bill: Bill;
+  items: BillItem[];
+  paperWidthOverride?: PaperWidth;
+  alignmentOverride?: ReceiptAlignment;
+  marginMmOverride?: number;
+  footerOverride?: string;
+  isTestPrint?: boolean;
+}
+
+export function ReceiptTemplate({
+  restaurant,
+  bill,
+  items,
+  paperWidthOverride,
+  alignmentOverride,
+  marginMmOverride,
+  footerOverride,
+  isTestPrint = false,
+}: ReceiptTemplateProps) {
+  const width = paperWidthOverride || restaurant.receiptPaperWidth || '80mm';
+  const alignment = alignmentOverride || restaurant.receiptAlignment || 'CENTER';
+  const marginMm = marginMmOverride ?? restaurant.receiptMarginMm ?? 2;
+  const footerText = footerOverride ?? restaurant.receiptFooter;
+
+  const is58 = width === '58mm';
+  const currency = bill.currency || restaurant.currency || 'INR';
+  const timestamp = bill.finalizedAt || bill.createdAt;
+  const formattedTime = formatDateTimeInTz(timestamp, restaurant.timezone || 'Asia/Kolkata');
+
+  return (
+    <div
+      className={`font-mono-receipt mx-auto box-border max-w-full overflow-hidden border border-black/[0.08] bg-white text-black shadow-sm [overflow-wrap:anywhere] break-words ${
+        is58 ? 'receipt-paper-58' : 'receipt-paper-80'
+      }`}
+      style={{ padding: `${marginMm + 6}px` }}
+    >
+      {/* Header uses latest restaurant profile details (PRD 5.1) */}
+      <div className={alignment === 'CENTER' ? 'text-center' : 'text-left'}>
+        {restaurant.logoUrl && (
+          <img
+            src={restaurant.logoUrl}
+            alt={restaurant.name}
+            className={`mb-1.5 max-h-12 max-w-full object-contain ${
+              alignment === 'CENTER' ? 'mx-auto' : ''
+            }`}
+          />
+        )}
+        <div
+          className={`font-bold uppercase tracking-wide whitespace-pre-wrap [overflow-wrap:anywhere] ${
+            is58 ? 'text-sm' : 'text-base'
+          }`}
+        >
+          {restaurant.name}
+        </div>
+        {restaurant.address && (
+          <div className="mt-0.5 whitespace-pre-wrap text-[11px] leading-tight text-neutral-800 [overflow-wrap:anywhere]">
+            {restaurant.address}
+          </div>
+        )}
+        {restaurant.phone && (
+          <div className="mt-0.5 text-[11px] [overflow-wrap:anywhere]">Tel: {restaurant.phone}</div>
+        )}
+        {restaurant.gstin && (
+          <div className="mt-0.5 text-[11px] font-semibold [overflow-wrap:anywhere]">
+            GSTIN: {restaurant.gstin}
+          </div>
+        )}
+      </div>
+
+      <div className="my-2 border-t border-dashed border-black" />
+
+      {isTestPrint && (
+        <div className="mb-2 border border-black px-1 py-0.5 text-center text-[11px] font-bold uppercase">
+          *** TEST PRINT ({width}) ***
+        </div>
+      )}
+
+      {bill.status === 'DRAFT' && (
+        <div className="mb-2 border border-dashed border-black px-1 py-0.5 text-center text-[11px] font-bold uppercase">
+          DRAFT / UNPAID PREVIEW
+        </div>
+      )}
+
+      {bill.status === 'CANCELLED' && (
+        <div className="mb-2 border border-black px-1 py-0.5 text-center text-[11px] font-bold uppercase">
+          CANCELLED BILL
+        </div>
+      )}
+
+      {/* Bill Identity */}
+      <div className="space-y-0.5 text-[11px]">
+        <div className="flex justify-between gap-2">
+          <span className="shrink-0">Bill No:</span>
+          <span className="min-w-0 text-right font-bold [overflow-wrap:anywhere]">
+            {bill.billNumber || 'DRAFT'}
+          </span>
+        </div>
+        <div className="flex justify-between gap-2">
+          <span className="shrink-0">Date:</span>
+          <span className="min-w-0 text-right [overflow-wrap:anywhere]">{formattedTime}</span>
+        </div>
+        {bill.customerName && (
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Customer:</span>
+            <span className="min-w-0 text-right [overflow-wrap:anywhere]">
+              {bill.customerName}
+            </span>
+          </div>
+        )}
+        <div className="flex justify-between gap-2">
+          <span className="shrink-0">Cashier:</span>
+          <span className="min-w-0 text-right [overflow-wrap:anywhere]">{bill.createdByName}</span>
+        </div>
+      </div>
+
+      <div className="my-2 border-t border-dashed border-black" />
+
+      {/* Line items table */}
+      <div className="flex justify-between gap-1 text-[10px] font-bold uppercase">
+        <span className="min-w-0 flex-1">Item</span>
+        <span className="w-7 shrink-0 text-right">Qty</span>
+        <span className="w-12 shrink-0 text-right sm:w-14">Rate</span>
+        <span className="w-13 shrink-0 text-right sm:w-15">Amt</span>
+      </div>
+      <div className="my-1 border-t border-black" />
+
+      <div className="space-y-1.5">
+        {items.map((item) => (
+          <div key={item.id} className="text-[11px]">
+            <div className="font-medium leading-tight [overflow-wrap:anywhere]">
+              {item.itemNameSnapshot}
+            </div>
+            <div className="flex justify-between gap-1 tabular-nums text-neutral-800">
+              <span className="min-w-0 flex-1" />
+              <span className="w-7 shrink-0 text-right">{item.quantity}</span>
+              <span className="w-12 shrink-0 text-right sm:w-14">
+                {(item.unitPricePaiseSnapshot / 100).toFixed(2)}
+              </span>
+              <span className="w-13 shrink-0 text-right font-semibold text-black sm:w-15">
+                {(item.lineTotalPaise / 100).toFixed(2)}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="my-2 border-t border-dashed border-black" />
+
+      {/* Totals */}
+      <div className="space-y-0.5 text-[11px] tabular-nums">
+        <div className="flex justify-between gap-2">
+          <span className="min-w-0">Subtotal</span>
+          <span className="shrink-0">{formatMoney(bill.subtotalPaise, currency)}</span>
+        </div>
+
+        {bill.discountPaise > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="min-w-0">
+              Discount
+              {bill.discountType === 'PERCENT'
+                ? ` (${bpsToPercentString(bill.discountValueBps)}%)`
+                : ''}
+            </span>
+            <span className="shrink-0">-{formatMoney(bill.discountPaise, currency)}</span>
+          </div>
+        )}
+
+        {bill.taxRateBpsSnapshot > 0 && bill.taxModeSnapshot !== 'NONE' && (
+          <>
+            <div className="flex justify-between gap-2 text-[10px] text-neutral-700">
+              <span className="min-w-0">
+                Taxable Value ({bill.taxModeSnapshot === 'INCLUSIVE' ? 'Incl.' : 'Excl.'})
+              </span>
+              <span className="shrink-0">{formatMoney(bill.taxablePaise, currency)}</span>
+            </div>
+
+            {bill.splitGstSnapshot ? (
+              <>
+                <div className="flex justify-between gap-2">
+                  <span className="min-w-0">
+                    CGST ({bpsToPercentString(Math.floor(bill.taxRateBpsSnapshot / 2))}%)
+                  </span>
+                  <span className="shrink-0">{formatMoney(bill.cgstPaise, currency)}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="min-w-0">
+                    SGST (
+                    {bpsToPercentString(
+                      bill.taxRateBpsSnapshot - Math.floor(bill.taxRateBpsSnapshot / 2)
+                    )}
+                    %)
+                  </span>
+                  <span className="shrink-0">{formatMoney(bill.sgstPaise, currency)}</span>
+                </div>
+              </>
+            ) : (
+              <div className="flex justify-between gap-2">
+                <span className="min-w-0">
+                  {bill.taxLabelSnapshot} ({bpsToPercentString(bill.taxRateBpsSnapshot)}%)
+                </span>
+                <span className="shrink-0">{formatMoney(bill.taxPaise, currency)}</span>
+              </div>
+            )}
+          </>
+        )}
+
+        {bill.roundOffPaise !== 0 && (
+          <div className="flex justify-between gap-2 text-[10px]">
+            <span className="min-w-0">Round Off</span>
+            <span className="shrink-0">
+              {bill.roundOffPaise > 0 ? '+' : ''}
+              {formatMoney(bill.roundOffPaise, currency)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="my-1.5 border-t border-black" />
+
+      <div className="flex justify-between gap-2 text-sm font-bold tabular-nums">
+        <span className="min-w-0">GRAND TOTAL</span>
+        <span className="shrink-0">{formatMoney(bill.totalPaise, currency)}</span>
+      </div>
+
+      <div className="mt-1 flex justify-between gap-2 text-[11px]">
+        <span className="shrink-0">Payment Mode:</span>
+        <span className="min-w-0 text-right font-semibold">{bill.paymentMethod}</span>
+      </div>
+
+      {bill.billNote && (
+        <div className="mt-1 whitespace-pre-wrap text-[10px] text-neutral-800 [overflow-wrap:anywhere]">
+          Note: {bill.billNote}
+        </div>
+      )}
+
+      {bill.status === 'CANCELLED' && bill.cancellationReason && (
+        <div className="mt-2 whitespace-pre-wrap border border-dashed border-black p-1 text-[10px] [overflow-wrap:anywhere]">
+          Cancelled: {bill.cancellationReason}
+        </div>
+      )}
+
+      <div className="my-2 border-t border-dashed border-black" />
+
+      <div
+        className={`whitespace-pre-wrap text-[11px] leading-snug [overflow-wrap:anywhere] ${
+          alignment === 'CENTER' ? 'text-center' : 'text-left'
+        }`}
+      >
+        {footerText || 'Thank you for visiting!'}
+      </div>
+    </div>
+  );
+}

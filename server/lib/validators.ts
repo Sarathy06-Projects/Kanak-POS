@@ -1,0 +1,236 @@
+import { z } from 'zod';
+import { parseDecimalToPaise, parsePercentToBps } from './billing-math';
+
+const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+
+export const taxModeEnum = z.enum(['NONE', 'EXCLUSIVE', 'INCLUSIVE']);
+export const paymentMethodEnum = z.enum(['CASH', 'UPI', 'CARD']);
+export const paperWidthEnum = z.enum(['58mm', '80mm']);
+export const alignmentEnum = z.enum(['LEFT', 'CENTER']);
+export const printerRouteEnum = z.enum(['BROWSER', 'EDGE_HUB']);
+
+export const createRestaurantSchema = z.object({
+  name: z.string().trim().min(1, 'Restaurant name is required').max(120),
+  address: z.string().trim().max(300).optional().default(''),
+  phone: z.string().trim().max(30).optional().default(''),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .optional()
+    .default('')
+    .refine((val) => val === '' || gstinRegex.test(val), {
+      message: 'GSTIN must be a valid 15-character format (e.g. 29ABCDE1234F1Z5)',
+    }),
+  currency: z.string().trim().min(3).max(5).optional().default('INR'),
+  timezone: z.string().trim().min(2).max(60).optional().default('Asia/Kolkata'),
+  taxMode: taxModeEnum.optional().default('EXCLUSIVE'),
+  taxLabel: z.string().trim().min(1).max(20).optional().default('GST'),
+  taxRatePercent: z.union([z.string(), z.number()]).optional().default('5'),
+  splitGst: z.boolean().optional().default(true),
+  maxDiscountPercent: z.union([z.string(), z.number()]).optional().default('25'),
+  roundToNearestRupee: z.boolean().optional().default(false),
+  receiptFooter: z.string().trim().max(240).optional().default('Thank you for dining with us!'),
+  billPrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(1)
+    .max(10)
+    .regex(/^[A-Z0-9-]+$/, 'Bill prefix must use letters, numbers, or hyphens')
+    .optional()
+    .default('INV'),
+  seedStarterMenu: z.boolean().optional().default(false),
+});
+
+export const updateRestaurantSchema = z.object({
+  name: z.string().trim().min(1, 'Restaurant name is required').max(120),
+  address: z.string().trim().max(300).optional().default(''),
+  phone: z.string().trim().max(30).optional().default(''),
+  logoUrl: z.string().trim().max(500).optional().nullable(),
+  gstin: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .optional()
+    .default('')
+    .refine((val) => val === '' || gstinRegex.test(val), {
+      message: 'GSTIN must be a valid 15-character format (e.g. 29ABCDE1234F1Z5)',
+    }),
+  currency: z.string().trim().min(3).max(5).optional().default('INR'),
+  timezone: z.string().trim().min(2).max(60).optional().default('Asia/Kolkata'),
+  taxMode: taxModeEnum,
+  taxLabel: z.string().trim().min(1).max(20),
+  taxRatePercent: z.union([z.string(), z.number()]),
+  splitGst: z.boolean(),
+  maxDiscountPercent: z.union([z.string(), z.number()]),
+  roundToNearestRupee: z.boolean(),
+  receiptFooter: z.string().trim().max(240),
+  billPrefix: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .min(1)
+    .max(10)
+    .regex(/^[A-Z0-9-]+$/, 'Bill prefix must use letters, numbers, or hyphens'),
+});
+
+export const updatePrinterSettingsSchema = z.object({
+  receiptPaperWidth: paperWidthEnum,
+  receiptMarginMm: z.number().int().min(0).max(10),
+  receiptAlignment: alignmentEnum,
+  printerRoute: printerRouteEnum,
+  printerName: z.string().trim().min(1).max(120),
+  receiptFooter: z.string().trim().max(240),
+});
+
+export const joinRestaurantSchema = z.object({
+  joinCode: z.string().trim().min(4, 'Join code is required').max(32),
+  displayName: z.string().trim().min(1).max(80).optional(),
+});
+
+export const categoryInputSchema = z.object({
+  name: z.string().trim().min(1, 'Category name is required').max(80),
+  isActive: z.boolean().optional().default(true),
+});
+
+export const reorderCategoriesSchema = z.object({
+  orderedIds: z.array(z.string().uuid()).min(1),
+});
+
+export const menuItemInputSchema = z.object({
+  categoryId: z.string().uuid('Valid category is required'),
+  name: z.string().trim().min(1, 'Item name is required').max(120),
+  price: z
+    .union([z.string(), z.number()])
+    .transform((val, ctx) => {
+      try {
+        const paise = parseDecimalToPaise(val);
+        if (paise <= 0) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Selling price must be greater than zero',
+          });
+          return z.NEVER;
+        }
+        return paise;
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Enter a valid selling price (up to 2 decimal places)',
+        });
+        return z.NEVER;
+      }
+    }),
+  isAvailable: z.boolean().optional().default(true),
+  description: z.string().trim().max(300).optional().default(''),
+  imageUrl: z.string().trim().max(500).optional().default(''),
+});
+
+export const billMutationSchema = z.object({
+  action: z.enum(['DRAFT', 'FINALIZE']),
+  billId: z.string().uuid().optional(),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  items: z
+    .array(
+      z.object({
+        menuItemId: z.string().uuid(),
+        quantity: z.number().int().min(1).max(9999),
+      })
+    )
+    .min(1, 'Add at least one item to the bill'),
+  discount: z
+    .discriminatedUnion('type', [
+      z.object({ type: z.literal('NONE') }),
+      z.object({
+        type: z.literal('PERCENT'),
+        percent: z.union([z.string(), z.number()]).transform((v, ctx) => {
+          try {
+            const bps = parsePercentToBps(v);
+            if (bps < 0 || bps > 10000) {
+              ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Percent must be 0-100' });
+              return z.NEVER;
+            }
+            return bps;
+          } catch {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid discount percent' });
+            return z.NEVER;
+          }
+        }),
+      }),
+      z.object({
+        type: z.literal('FLAT'),
+        amount: z.union([z.string(), z.number()]).transform((v, ctx) => {
+          try {
+            return parseDecimalToPaise(v);
+          } catch {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid discount amount' });
+            return z.NEVER;
+          }
+        }),
+      }),
+    ])
+    .optional()
+    .default({ type: 'NONE' }),
+  paymentMethod: paymentMethodEnum.optional().default('CASH'),
+  customerName: z.string().trim().max(120).optional().default(''),
+  billNote: z.string().trim().max(300).optional().default(''),
+});
+
+export const cancelBillSchema = z.object({
+  reason: z.string().trim().min(3, 'Provide a cancellation reason (min 3 characters)').max(300),
+});
+
+export const recordPrintJobSchema = z.object({
+  billId: z.string().uuid().optional().nullable(),
+  jobType: z.enum(['INITIAL', 'REPRINT', 'TEST']),
+  printerRoute: printerRouteEnum.optional().default('BROWSER'),
+  paperWidth: paperWidthEnum.optional().default('80mm'),
+  status: z.enum(['QUEUED', 'SENT', 'PRINTED', 'FAILED']).optional().default('SENT'),
+  errorDetails: z.string().trim().max(400).optional().nullable(),
+});
+
+export function parseValidatedPercentBps(val: string | number, maxBps = 10000): number {
+  const bps = parsePercentToBps(val);
+  if (bps < 0 || bps > maxBps) {
+    throw new Error(`Percentage must be between 0 and ${maxBps / 100}`);
+  }
+  return bps;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function parseUuidParam(raw: string | undefined): string | null {
+  if (!raw || !UUID_RE.test(raw)) return null;
+  return raw;
+}
+
+export const subscriptionCheckoutSchema = z.object({
+  planCode: z.enum(['BASIC', 'GROWTH']),
+  billingPeriod: z.enum(['MONTHLY', 'YEARLY']),
+  idempotencyKey: z.string().trim().min(8, 'Idempotency key is required').max(120),
+});
+
+export const whatsappCallbackSchema = z.object({
+  state: z.string().trim().min(10, 'Invalid Embedded Signup session state'),
+  mode: z.enum(['META_EMBEDDED', 'SANDBOX']).optional().default('META_EMBEDDED'),
+  code: z.string().trim().max(2048).optional(),
+  wabaId: z.string().trim().min(3).max(80).optional(),
+  phoneNumberId: z.string().trim().min(3).max(80).optional(),
+  displayNumber: z.string().trim().min(6).max(32).optional(),
+  businessDisplayName: z.string().trim().min(1).max(120).optional(),
+});
+
+export const whatsappPreferencesSchema = z.object({
+  autoSendOnFinalize: z.boolean(),
+  defaultTemplateName: z.string().trim().min(1).max(120).optional(),
+});
+
+export const sendWhatsappReceiptSchema = z.object({
+  phone: z.string().trim().min(8, 'Customer WhatsApp number is required').max(25),
+  consent: z.boolean().refine((v) => v === true, {
+    message: 'Customer consent is required before sending a WhatsApp receipt',
+  }),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+  templateName: z.string().trim().min(1).max(120).optional(),
+});

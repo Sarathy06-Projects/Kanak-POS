@@ -1,0 +1,681 @@
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgPolicy,
+  pgRole,
+  pgSchema,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+// Reference Neon Managed Better Auth schema (read-only foreign key target)
+export const neonAuthSchema = pgSchema('neon_auth');
+
+export const neonAuthUsers = neonAuthSchema.table('user', {
+  id: uuid('id').primaryKey().notNull(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  emailVerified: boolean('emailVerified').notNull(),
+  image: text('image'),
+});
+
+// Restricted application role (LOGIN, NOBYPASSRLS) used by all tenant-scoped API transactions
+export const appRole = pgRole('restaurantos_app').existing();
+
+const currentTenantIdSql = sql`nullif(current_setting('app.current_tenant_id', true), '')::uuid`;
+const isOwnerRoleSql = sql`current_setting('app.current_role', true) = 'OWNER'`;
+
+export const restaurants = pgTable(
+  'restaurants',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    name: text('name').notNull(),
+    address: text('address'),
+    phone: text('phone'),
+    logoKey: text('logo_key'),
+    logoUrl: text('logo_url'),
+    gstin: text('gstin'),
+    currency: text('currency').default('INR').notNull(),
+    timezone: text('timezone').default('Asia/Kolkata').notNull(),
+    taxMode: text('tax_mode').default('EXCLUSIVE').notNull(), // NONE | EXCLUSIVE | INCLUSIVE
+    taxLabel: text('tax_label').default('GST').notNull(),
+    taxRateBps: integer('tax_rate_bps').default(500).notNull(),
+    splitGst: boolean('split_gst').default(true).notNull(),
+    maxDiscountPercentBps: integer('max_discount_percent_bps').default(2500).notNull(),
+    roundToNearestRupee: boolean('round_to_nearest_rupee').default(false).notNull(),
+    receiptFooter: text('receipt_footer').default('Thank you for visiting!').notNull(),
+    receiptPaperWidth: text('receipt_paper_width').default('80mm').notNull(), // 58mm | 80mm
+    receiptMarginMm: integer('receipt_margin_mm').default(2).notNull(),
+    receiptAlignment: text('receipt_alignment').default('CENTER').notNull(), // LEFT | CENTER
+    printerRoute: text('printer_route').default('BROWSER').notNull(), // BROWSER | EDGE_HUB
+    printerName: text('printer_name').default('OS Print Dialog').notNull(),
+    billPrefix: text('bill_prefix').default('INV').notNull(),
+    nextBillSeq: integer('next_bill_seq').default(1).notNull(),
+    cashierJoinCode: text('cashier_join_code'),
+    cashierJoinEnabled: boolean('cashier_join_enabled').default(false).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('restaurants_cashier_join_code_idx').on(table.cashierJoinCode),
+    pgPolicy('restaurants_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.id} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('restaurants_owner_update', {
+      for: 'update',
+      to: appRole,
+      using: sql`${table.id} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.id} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const tenantMemberships = pgTable(
+  'tenant_memberships',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => neonAuthUsers.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(), // OWNER | CASHIER
+    status: text('status').default('ACTIVE').notNull(), // ACTIVE | REVOKED
+    displayName: text('display_name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('tenant_memberships_restaurant_user_idx').on(table.restaurantId, table.userId),
+    index('tenant_memberships_user_idx').on(table.userId),
+    pgPolicy('memberships_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('memberships_owner_write', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const categories = pgTable(
+  'categories',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    displayOrder: integer('display_order').default(0).notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('categories_restaurant_order_idx').on(table.restaurantId, table.displayOrder),
+    pgPolicy('categories_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('categories_owner_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+    pgPolicy('categories_owner_update', {
+      for: 'update',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+    pgPolicy('categories_owner_delete', {
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const menuItems = pgTable(
+  'menu_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    categoryId: uuid('category_id')
+      .notNull()
+      .references(() => categories.id, { onDelete: 'restrict' }),
+    name: text('name').notNull(),
+    pricePaise: integer('price_paise').notNull(),
+    isAvailable: boolean('is_available').default(true).notNull(),
+    description: text('description'),
+    imageUrl: text('image_url'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('menu_items_restaurant_cat_idx').on(table.restaurantId, table.categoryId),
+    pgPolicy('menu_items_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('menu_items_owner_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+    pgPolicy('menu_items_owner_update', {
+      for: 'update',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+    pgPolicy('menu_items_owner_delete', {
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const bills = pgTable(
+  'bills',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    billNumber: text('bill_number'),
+    status: text('status').default('DRAFT').notNull(), // DRAFT | FINALIZED | CANCELLED
+    idempotencyKey: text('idempotency_key'),
+    subtotalPaise: integer('subtotal_paise').notNull(),
+    discountType: text('discount_type').default('NONE').notNull(),
+    discountValueBps: integer('discount_value_bps').default(0).notNull(),
+    discountPaise: integer('discount_paise').default(0).notNull(),
+    taxablePaise: integer('taxable_paise').notNull(),
+    taxPaise: integer('tax_paise').default(0).notNull(),
+    cgstPaise: integer('cgst_paise').default(0).notNull(),
+    sgstPaise: integer('sgst_paise').default(0).notNull(),
+    roundOffPaise: integer('round_off_paise').default(0).notNull(),
+    totalPaise: integer('total_paise').notNull(),
+    taxModeSnapshot: text('tax_mode_snapshot').notNull(),
+    taxLabelSnapshot: text('tax_label_snapshot').notNull(),
+    taxRateBpsSnapshot: integer('tax_rate_bps_snapshot').notNull(),
+    splitGstSnapshot: boolean('split_gst_snapshot').notNull(),
+    currency: text('currency').default('INR').notNull(),
+    paymentMethod: text('payment_method').default('CASH').notNull(), // CASH | UPI | CARD
+    customerName: text('customer_name'),
+    billNote: text('bill_note'),
+    createdByUserId: uuid('created_by_user_id').notNull(),
+    createdByName: text('created_by_name').notNull(),
+    finalizedAt: timestamp('finalized_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelledByUserId: uuid('cancelled_by_user_id'),
+    cancelledByName: text('cancelled_by_name'),
+    cancellationReason: text('cancellation_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('bills_restaurant_bill_number_idx')
+      .on(table.restaurantId, table.billNumber)
+      .where(sql`${table.billNumber} IS NOT NULL`),
+    uniqueIndex('bills_restaurant_idempotency_idx')
+      .on(table.restaurantId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
+    index('bills_restaurant_created_idx').on(table.restaurantId, table.createdAt),
+    pgPolicy('bills_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('bills_tenant_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('bills_tenant_update', {
+      for: 'update',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('bills_draft_delete', {
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${table.status} = 'DRAFT'`,
+    }),
+  ]
+);
+
+export const billItems = pgTable(
+  'bill_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    billId: uuid('bill_id')
+      .notNull()
+      .references(() => bills.id, { onDelete: 'cascade' }),
+    menuItemId: uuid('menu_item_id').references(() => menuItems.id, { onDelete: 'set null' }),
+    itemNameSnapshot: text('item_name_snapshot').notNull(),
+    unitPricePaiseSnapshot: integer('unit_price_paise_snapshot').notNull(),
+    quantity: integer('quantity').notNull(),
+    taxTreatmentSnapshot: text('tax_treatment_snapshot').notNull(),
+    lineTotalPaise: integer('line_total_paise').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('bill_items_bill_idx').on(table.billId),
+    pgPolicy('bill_items_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('bill_items_tenant_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('bill_items_draft_delete', {
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const printJobs = pgTable(
+  'print_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    billId: uuid('bill_id').references(() => bills.id, { onDelete: 'cascade' }),
+    jobType: text('job_type').notNull(), // INITIAL | REPRINT | TEST
+    printerRoute: text('printer_route').notNull(), // BROWSER | EDGE_HUB
+    paperWidth: text('paper_width').notNull(), // 58mm | 80mm
+    status: text('status').notNull(), // QUEUED | SENT | PRINTED | FAILED
+    attempts: integer('attempts').default(1).notNull(),
+    errorDetails: text('error_details'),
+    triggeredByUserId: uuid('triggered_by_user_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('print_jobs_restaurant_bill_idx').on(table.restaurantId, table.billId),
+    pgPolicy('print_jobs_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    actorUserId: uuid('actor_user_id').notNull(),
+    actorName: text('actor_name').notNull(),
+    action: text('action').notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: uuid('entity_id'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('audit_logs_restaurant_created_idx').on(table.restaurantId, table.createdAt),
+    pgPolicy('audit_logs_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('audit_logs_tenant_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const tenantSubscriptions = pgTable(
+  'tenant_subscriptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    planCode: text('plan_code').notNull(), // BASIC | GROWTH
+    billingPeriod: text('billing_period').notNull(), // MONTHLY | YEARLY
+    status: text('status').default('ACTIVE').notNull(), // ACTIVE | SUPERSEDED | CANCELLED
+    idempotencyKey: text('idempotency_key').notNull(),
+    basePricePaise: integer('base_price_paise').notNull(),
+    gstRateBps: integer('gst_rate_bps').default(1800).notNull(),
+    gstPaise: integer('gst_paise').notNull(),
+    totalPayablePaise: integer('total_payable_paise').notNull(),
+    currency: text('currency').default('INR').notNull(),
+    createdByUserId: uuid('created_by_user_id').notNull(),
+    activatedAt: timestamp('activated_at', { withTimezone: true }).defaultNow().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('tenant_subscriptions_one_active_idx')
+      .on(table.restaurantId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+    uniqueIndex('tenant_subscriptions_idempotency_idx').on(
+      table.restaurantId,
+      table.idempotencyKey
+    ),
+    index('tenant_subscriptions_restaurant_idx').on(table.restaurantId, table.createdAt),
+    pgPolicy('subscriptions_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('subscriptions_owner_insert', {
+      for: 'insert',
+      to: appRole,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+    pgPolicy('subscriptions_owner_update', {
+      for: 'update',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const whatsappAccounts = pgTable(
+  'whatsapp_accounts',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    wabaId: text('waba_id').notNull(),
+    businessDisplayName: text('business_display_name').notNull(),
+    connectionStatus: text('connection_status').default('CONNECTED').notNull(), // CONNECTED | DISCONNECTED | ERROR
+    connectionMode: text('connection_mode').default('META_CLOUD').notNull(), // META_CLOUD | SANDBOX
+    autoSendOnFinalize: boolean('auto_send_on_finalize').default(false).notNull(),
+    defaultTemplateName: text('default_template_name').default('bill_receipt_utility').notNull(),
+    connectedAt: timestamp('connected_at', { withTimezone: true }).defaultNow().notNull(),
+    disconnectedAt: timestamp('disconnected_at', { withTimezone: true }),
+    lastSuccessfulSendAt: timestamp('last_successful_send_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_accounts_restaurant_idx').on(table.restaurantId),
+    pgPolicy('whatsapp_accounts_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('whatsapp_accounts_owner_write', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const whatsappNumbers = pgTable(
+  'whatsapp_numbers',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    whatsappAccountId: uuid('whatsapp_account_id')
+      .notNull()
+      .references(() => whatsappAccounts.id, { onDelete: 'cascade' }),
+    phoneNumberId: text('phone_number_id').notNull(),
+    maskedNumber: text('masked_number').notNull(),
+    displayNumber: text('display_number').notNull(),
+    verificationStatus: text('verification_status').default('VERIFIED').notNull(),
+    qualityRating: text('quality_rating').default('GREEN').notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_numbers_restaurant_phone_idx').on(
+      table.restaurantId,
+      table.phoneNumberId
+    ),
+    index('whatsapp_numbers_phone_id_idx').on(table.phoneNumberId),
+    pgPolicy('whatsapp_numbers_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('whatsapp_numbers_owner_write', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const whatsappCredentials = pgTable(
+  'whatsapp_credentials',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    whatsappAccountId: uuid('whatsapp_account_id')
+      .notNull()
+      .references(() => whatsappAccounts.id, { onDelete: 'cascade' }),
+    accountRef: text('account_ref').notNull(),
+    encryptedAccessToken: text('encrypted_access_token').notNull(),
+    keyVersion: integer('key_version').default(1).notNull(),
+    tokenType: text('token_type').default('META_OAUTH').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    rotatedAt: timestamp('rotated_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_credentials_restaurant_idx').on(table.restaurantId),
+    pgPolicy('whatsapp_credentials_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('whatsapp_credentials_owner_write', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const whatsappTemplates = pgTable(
+  'whatsapp_templates',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    metaTemplateName: text('meta_template_name').notNull(),
+    language: text('language').default('en').notNull(),
+    category: text('category').default('UTILITY').notNull(),
+    approvalStatus: text('approval_status').default('APPROVED').notNull(),
+    version: text('version').default('1').notNull(),
+    bodyText: text('body_text').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_templates_unique_idx').on(
+      table.restaurantId,
+      table.metaTemplateName,
+      table.language
+    ),
+    pgPolicy('whatsapp_templates_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+    pgPolicy('whatsapp_templates_owner_write', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql} AND ${isOwnerRoleSql}`,
+    }),
+  ]
+);
+
+export const receiptLinks = pgTable(
+  'receipt_links',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    billId: uuid('bill_id')
+      .notNull()
+      .references(() => bills.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    tokenCiphertext: text('token_ciphertext').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('receipt_links_token_hash_idx').on(table.tokenHash),
+    uniqueIndex('receipt_links_bill_idx').on(table.restaurantId, table.billId),
+    pgPolicy('receipt_links_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const whatsappMessages = pgTable(
+  'whatsapp_messages',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    billId: uuid('bill_id')
+      .notNull()
+      .references(() => bills.id, { onDelete: 'cascade' }),
+    phoneNumberId: text('phone_number_id').notNull(),
+    recipientPhoneMasked: text('recipient_phone_masked').notNull(),
+    recipientPhoneCiphertext: text('recipient_phone_ciphertext').notNull(),
+    customerConsent: boolean('customer_consent').default(true).notNull(),
+    consentCapturedAt: timestamp('consent_captured_at', { withTimezone: true }).defaultNow().notNull(),
+    templateName: text('template_name').notNull(),
+    metaMessageId: text('meta_message_id'),
+    receiptUrl: text('receipt_url').notNull(),
+    status: text('status').default('QUEUED').notNull(), // QUEUED | SENT | DELIVERED | READ | FAILED
+    idempotencyKey: text('idempotency_key').notNull(),
+    attempts: integer('attempts').default(1).notNull(),
+    maxAttempts: integer('max_attempts').default(3).notNull(),
+    nextRetryAt: timestamp('next_retry_at', { withTimezone: true }),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    readAt: timestamp('read_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_messages_idempotency_idx').on(table.restaurantId, table.idempotencyKey),
+    uniqueIndex('whatsapp_messages_meta_id_idx')
+      .on(table.metaMessageId)
+      .where(sql`${table.metaMessageId} IS NOT NULL`),
+    index('whatsapp_messages_bill_idx').on(table.restaurantId, table.billId),
+    pgPolicy('whatsapp_messages_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const whatsappWebhookEvents = pgTable(
+  'whatsapp_webhook_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id').references(() => restaurants.id, { onDelete: 'set null' }),
+    metaEventId: text('meta_event_id').notNull(),
+    eventType: text('event_type').default('status').notNull(),
+    payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).defaultNow().notNull(),
+    processedAt: timestamp('processed_at', { withTimezone: true }),
+    processingStatus: text('processing_status').default('RECEIVED').notNull(), // RECEIVED | PROCESSED | IGNORED | FAILED
+    errorDetails: text('error_details'),
+  },
+  (table) => [
+    uniqueIndex('whatsapp_webhook_events_meta_event_idx').on(table.metaEventId),
+    index('whatsapp_webhook_events_restaurant_idx').on(table.restaurantId, table.receivedAt),
+    pgPolicy('whatsapp_webhook_events_tenant_select', {
+      for: 'select',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const messageUsage = pgTable(
+  'message_usage',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    messageId: uuid('message_id')
+      .notNull()
+      .references(() => whatsappMessages.id, { onDelete: 'cascade' }),
+    billingPeriod: text('billing_period').notNull(), // YYYY-MM
+    messageCategory: text('message_category').default('UTILITY').notNull(),
+    billable: boolean('billable').default(true).notNull(),
+    providerUsageMeta: jsonb('provider_usage_meta').$type<Record<string, unknown>>().default({}).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('message_usage_message_idx').on(table.messageId),
+    index('message_usage_restaurant_period_idx').on(table.restaurantId, table.billingPeriod),
+    pgPolicy('message_usage_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);

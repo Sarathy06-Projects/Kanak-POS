@@ -1,0 +1,178 @@
+import { createAuthClient } from '@neon/neon-js/auth';
+import { BetterAuthReactAdapter } from '@neon/neon-js/auth/react/adapters';
+
+const neonAuthUrl = import.meta.env.VITE_NEON_AUTH_URL;
+if (!neonAuthUrl) {
+  throw new Error('VITE_NEON_AUTH_URL environment variable is required');
+}
+
+export const authClient = createAuthClient(neonAuthUrl, {
+  adapter: BetterAuthReactAdapter({
+    fetchOptions: {
+      credentials: 'include',
+    },
+  }),
+});
+
+let fallbackToken: string | null = null;
+
+export function setFallbackSessionToken(token: string | null) {
+  if (token === null || token.split('.').length === 3) {
+    fallbackToken = token;
+  }
+}
+
+interface AuthResult<TData = Record<string, unknown>> {
+  data?: TData | null;
+  error?: unknown;
+}
+
+interface EmailOtpApi {
+  sendVerificationOtp: (input: {
+    email: string;
+    type: 'email-verification' | 'sign-in' | 'forget-password';
+  }) => Promise<AuthResult<{ success?: boolean }>>;
+  verifyEmail: (input: {
+    email: string;
+    otp: string;
+  }) => Promise<AuthResult<{ status?: boolean; token?: string | null; user?: unknown }>>;
+}
+
+function getEmailOtpApi(): EmailOtpApi {
+  return (authClient as unknown as { emailOtp: EmailOtpApi }).emailOtp;
+}
+
+export async function sendEmailVerificationOtp(email: string) {
+  const res = await getEmailOtpApi().sendVerificationOtp({
+    email: email.trim().toLowerCase(),
+    type: 'email-verification',
+  });
+  if (res?.error) {
+    throw res.error;
+  }
+  return res?.data;
+}
+
+export async function verifyEmailWithOtp(email: string, otp: string) {
+  const res = await getEmailOtpApi().verifyEmail({
+    email: email.trim().toLowerCase(),
+    otp: otp.trim(),
+  });
+  if (res?.error) {
+    throw res.error;
+  }
+  return res?.data;
+}
+
+export interface ParsedAuthError {
+  code: string;
+  status?: number;
+  message: string;
+}
+
+export function parseAuthError(err: unknown, fallbackMessage = 'Authentication failed'): ParsedAuthError {
+  if (!err || typeof err !== 'object') {
+    return {
+      code: '',
+      message: typeof err === 'string' && err.trim() ? err : fallbackMessage,
+    };
+  }
+
+  const record = err as Record<string, unknown>;
+  const nested =
+    record.error && typeof record.error === 'object'
+      ? (record.error as Record<string, unknown>)
+      : null;
+
+  const rawCode =
+    (typeof nested?.code === 'string' && nested.code) ||
+    (typeof record.code === 'string' && record.code) ||
+    '';
+
+  const status =
+    typeof nested?.status === 'number'
+      ? nested.status
+      : typeof record.status === 'number'
+        ? record.status
+        : undefined;
+
+  const message =
+    (typeof nested?.message === 'string' && nested.message.trim()) ||
+    (typeof record.message === 'string' && record.message.trim()) ||
+    fallbackMessage;
+
+  return {
+    code: rawCode.toUpperCase(),
+    status,
+    message,
+  };
+}
+
+export function isEmailNotVerifiedError(err: unknown): boolean {
+  const { code, status, message } = parseAuthError(err, '');
+  if (code === 'EMAIL_NOT_VERIFIED' || code === 'EMAIL_NOT_CONFIRMED') {
+    return true;
+  }
+  const lower = message.toLowerCase();
+  if (
+    lower.includes('email not verified') ||
+    lower.includes('verify your email') ||
+    lower.includes('email not confirmed') ||
+    (status === 403 && lower.includes('verif'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function formatOtpErrorMessage(err: unknown, fallback = 'Verification failed'): string {
+  const { code, status, message } = parseAuthError(err, fallback);
+  if (code === 'INVALID_OTP') {
+    return 'Invalid verification code. Please check your email and try again.';
+  }
+  if (code === 'OTP_EXPIRED') {
+    return 'This verification code has expired. Click Resend code to receive a new one.';
+  }
+  if (code === 'TOO_MANY_ATTEMPTS' || code === 'OVER_REQUEST_RATE_LIMIT' || status === 429) {
+    return 'Too many attempts. Please wait a moment or request a new verification code.';
+  }
+  return message || fallback;
+}
+
+export async function getActiveSessionToken(forceRefresh = false): Promise<string | null> {
+  try {
+    const res = forceRefresh
+      ? await authClient.getSession({
+          fetchOptions: { headers: { 'X-Force-Fetch': '1' } },
+        })
+      : await authClient.getSession();
+    const session = res?.data?.session;
+    if (!session) {
+      fallbackToken = null;
+      return null;
+    }
+
+    const token = session.token;
+    if (token && token.split('.').length === 3) {
+      fallbackToken = token;
+      return token;
+    }
+
+    const tokenApi = (
+      authClient as unknown as {
+        token?: () => Promise<{ data?: { token?: string } }>;
+      }
+    ).token;
+    if (tokenApi) {
+      const jwtRes = await tokenApi();
+      const jwt = jwtRes?.data?.token;
+      if (jwt && jwt.split('.').length === 3) {
+        fallbackToken = jwt;
+        return jwt;
+      }
+    }
+  } catch {
+    // Fall back to cached in-memory JWT if available
+  }
+  return fallbackToken;
+}

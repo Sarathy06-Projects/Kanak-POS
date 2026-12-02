@@ -1,0 +1,15 @@
+import 'dotenv/config';
+import { serve } from '@hono/node-server';
+import { app } from './app';
+
+const port = Number(process.env.API_PORT || 4010);
+
+serve(
+  {
+    fetch: app.fetch,
+    port,
+  },
+  (info) => {
+    console.log(`RestaurantOS serverless API running locally at http://localhost:${info.port}`);
+  }
+);
