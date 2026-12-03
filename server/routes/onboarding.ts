@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { getAdminDb } from '../db/client';
-import { withTenantTx } from '../db/rls';
-import { auditLogs, categories, menuItems, restaurants, tenantMemberships } from '../db/schema';
-import { type AppEnv, requireOwner, requireTenant } from '../lib/auth';
+import { getAdminDb } from '../db/client.js';
+import { withTenantTx } from '../db/rls.js';
+import { auditLogs, categories, menuItems, restaurants, tenantMemberships } from '../db/schema.js';
+import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import {
   createRestaurantSchema,
   joinRestaurantSchema,
@@ -12,7 +12,7 @@ import {
   parseValidatedPercentBps,
   updatePrinterSettingsSchema,
   updateRestaurantSchema,
-} from '../lib/validators';
+} from '../lib/validators.js';
 
 export const onboardingRoutes = new Hono<AppEnv>();
 

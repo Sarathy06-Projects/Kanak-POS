@@ -1,10 +1,10 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls';
-import { auditLogs, tenantSubscriptions } from '../db/schema';
-import { type AppEnv, requireOwner, requireTenant } from '../lib/auth';
-import { computeSubscriptionQuote } from '../lib/pricing';
-import { subscriptionCheckoutSchema } from '../lib/validators';
+import { withTenantTx } from '../db/rls.js';
+import { auditLogs, tenantSubscriptions } from '../db/schema.js';
+import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
+import { computeSubscriptionQuote } from '../lib/pricing.js';
+import { subscriptionCheckoutSchema } from '../lib/validators.js';
 
 export const subscriptionRoutes = new Hono<AppEnv>();
 

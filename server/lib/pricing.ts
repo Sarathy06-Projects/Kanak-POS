@@ -1,4 +1,4 @@
-import { divRoundHalfUp } from './billing-math';
+import { divRoundHalfUp } from './billing-math.js';
 
 export type PlanCode = 'BASIC' | 'GROWTH';
 export type BillingPeriod = 'MONTHLY' | 'YEARLY';

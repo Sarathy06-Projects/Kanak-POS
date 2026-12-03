@@ -1,13 +1,13 @@
 import { eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls';
-import { restaurants } from '../db/schema';
-import { type AppEnv, requireOwner } from '../lib/auth';
+import { withTenantTx } from '../db/rls.js';
+import { restaurants } from '../db/schema.js';
+import { type AppEnv, requireOwner } from '../lib/auth.js';
 import {
   fetchTenantLogo,
   isObjectStorageConfigured,
   uploadTenantLogo,
-} from '../lib/storage';
+} from '../lib/storage.js';
 
 export const assetPublicRoutes = new Hono();
 export const assetProtectedRoutes = new Hono<AppEnv>();

@@ -1,13 +1,13 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { type AppEnv, authMiddleware } from './lib/auth';
-import { assetProtectedRoutes, assetPublicRoutes } from './routes/assets';
-import { billRoutes } from './routes/bills';
-import { menuRoutes } from './routes/menu';
-import { onboardingRoutes } from './routes/onboarding';
-import { printRoutes } from './routes/prints';
-import { subscriptionRoutes } from './routes/subscriptions';
-import { whatsappProtectedRoutes, whatsappPublicRoutes } from './routes/whatsapp';
+import { type AppEnv, authMiddleware } from './lib/auth.js';
+import { assetProtectedRoutes, assetPublicRoutes } from './routes/assets.js';
+import { billRoutes } from './routes/bills.js';
+import { menuRoutes } from './routes/menu.js';
+import { onboardingRoutes } from './routes/onboarding.js';
+import { printRoutes } from './routes/prints.js';
+import { subscriptionRoutes } from './routes/subscriptions.js';
+import { whatsappProtectedRoutes, whatsappPublicRoutes } from './routes/whatsapp.js';
 
 export function createApp() {
   const app = new Hono<AppEnv>().basePath('/api');

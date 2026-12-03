@@ -1,10 +1,10 @@
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls';
-import { auditLogs, billItems, bills, menuItems, printJobs, restaurants, whatsappMessages } from '../db/schema';
-import { type AppEnv, requireOwner, requireTenant } from '../lib/auth';
-import { computeBillTotals, type DiscountInput, type TaxMode } from '../lib/billing-math';
-import { billMutationSchema, cancelBillSchema, parseUuidParam } from '../lib/validators';
+import { withTenantTx } from '../db/rls.js';
+import { auditLogs, billItems, bills, menuItems, printJobs, restaurants, whatsappMessages } from '../db/schema.js';
+import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
+import { computeBillTotals, type DiscountInput, type TaxMode } from '../lib/billing-math.js';
+import { billMutationSchema, cancelBillSchema, parseUuidParam } from '../lib/validators.js';
 
 export const billRoutes = new Hono<AppEnv>();
 

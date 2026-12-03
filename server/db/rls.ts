@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { getAppDb, usingDedicatedAppRole } from './client';
+import { getAppDb, usingDedicatedAppRole } from './client.js';
 
 export type TenantRole = 'OWNER' | 'CASHIER';
 

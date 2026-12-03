@@ -1,9 +1,9 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls';
-import { auditLogs, bills, printJobs } from '../db/schema';
-import { type AppEnv, requireTenant } from '../lib/auth';
-import { parseUuidParam, recordPrintJobSchema } from '../lib/validators';
+import { withTenantTx } from '../db/rls.js';
+import { auditLogs, bills, printJobs } from '../db/schema.js';
+import { type AppEnv, requireTenant } from '../lib/auth.js';
+import { parseUuidParam, recordPrintJobSchema } from '../lib/validators.js';
 
 export const printRoutes = new Hono<AppEnv>();
 

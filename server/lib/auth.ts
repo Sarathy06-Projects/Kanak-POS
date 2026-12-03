@@ -1,9 +1,9 @@
 import { and, eq } from 'drizzle-orm';
 import type { Context, Next } from 'hono';
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from 'jose';
-import { getAdminHttpDb } from '../db/client';
-import type { TenantContext, TenantRole } from '../db/rls';
-import { restaurants, tenantMemberships } from '../db/schema';
+import { getAdminHttpDb } from '../db/client.js';
+import type { TenantContext, TenantRole } from '../db/rls.js';
+import { restaurants, tenantMemberships } from '../db/schema.js';
 
 export interface AuthUser {
   id: string;

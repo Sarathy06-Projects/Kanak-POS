@@ -1,14 +1,14 @@
 import { and, asc, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls';
-import { categories, menuItems } from '../db/schema';
-import { type AppEnv, requireOwner, requireTenant } from '../lib/auth';
+import { withTenantTx } from '../db/rls.js';
+import { categories, menuItems } from '../db/schema.js';
+import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import {
   categoryInputSchema,
   menuItemInputSchema,
   parseUuidParam,
   reorderCategoriesSchema,
-} from '../lib/validators';
+} from '../lib/validators.js';
 
 export const menuRoutes = new Hono<AppEnv>();
 

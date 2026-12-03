@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { getAdminDb, getAdminHttpDb } from '../db/client';
-import { withTenantTx, type TenantContext } from '../db/rls';
+import { getAdminDb, getAdminHttpDb } from '../db/client.js';
+import { withTenantTx, type TenantContext } from '../db/rls.js';
 import {
   auditLogs,
   bills,
@@ -16,15 +16,15 @@ import {
   whatsappNumbers,
   whatsappTemplates,
   whatsappWebhookEvents,
-} from '../db/schema';
-import { type AppEnv, requireOwner, requireTenant } from '../lib/auth';
-import { KANAK_PLANS, type PlanCode } from '../lib/pricing';
+} from '../db/schema.js';
+import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
+import { KANAK_PLANS, type PlanCode } from '../lib/pricing.js';
 import {
   parseUuidParam,
   sendWhatsappReceiptSchema,
   whatsappCallbackSchema,
   whatsappPreferencesSchema,
-} from '../lib/validators';
+} from '../lib/validators.js';
 import {
   decryptWhatsappToken,
   encryptWhatsappToken,
@@ -36,7 +36,7 @@ import {
   signConnectState,
   verifyConnectState,
   verifyMetaWebhookSignature,
-} from '../lib/whatsapp-crypto';
+} from '../lib/whatsapp-crypto.js';
 
 const DEFAULT_TEMPLATE_NAME = 'bill_receipt_utility';
 const DEFAULT_TEMPLATE_BODY =
