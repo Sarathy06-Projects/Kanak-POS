@@ -1,7 +1,14 @@
-import { and, eq, or, sql } from 'drizzle-orm';
+import { and, count, eq, or, sql } from 'drizzle-orm';
 import { withTenantTx, type TenantContext } from '../db/rls.js';
-import { auditLogs, tenantSubscriptions } from '../db/schema.js';
-import { computeSubscriptionQuote, type BillingPeriod, type PlanCode } from './pricing.js';
+import { auditLogs, bills, menuItems, tenantSubscriptions } from '../db/schema.js';
+import {
+  computeSubscriptionQuote,
+  FREE_PLAN_LIMITS,
+  KANAK_PLANS,
+  type BillingPeriod,
+  type PlanCode,
+  type PlanUsageSummary,
+} from './pricing.js';
 
 export interface ActivateSubscriptionInput {
   planCode: PlanCode;
@@ -234,4 +241,116 @@ export async function activateTenantSubscription(
     }
     throw err;
   }
+}
+
+export function buildPlanUsageSummary(params: {
+  activePlanCode: string | null | undefined;
+  monthlyBillsUsed: number;
+  menuItemsUsed: number;
+}): PlanUsageSummary {
+  const code =
+    params.activePlanCode === 'BASIC' || params.activePlanCode === 'GROWTH'
+      ? params.activePlanCode
+      : null;
+  const isPaid = Boolean(code);
+
+  return {
+    isPaid,
+    planCode: code,
+    planName: code ? KANAK_PLANS[code].name : 'Free Plan',
+    monthlyBillsUsed: params.monthlyBillsUsed,
+    monthlyBillsLimit: isPaid ? null : FREE_PLAN_LIMITS.monthlyBillsMax,
+    menuItemsUsed: params.menuItemsUsed,
+    menuItemsLimit: isPaid ? null : FREE_PLAN_LIMITS.menuItemsMax,
+  };
+}
+
+type DbExecutor = {
+  select: (...args: any[]) => any;
+  execute: (...args: any[]) => any;
+};
+
+async function findActivePaidSubscription(db: DbExecutor, tenantId: string) {
+  const rows = await db
+    .select({
+      id: tenantSubscriptions.id,
+      planCode: tenantSubscriptions.planCode,
+    })
+    .from(tenantSubscriptions)
+    .where(
+      and(
+        eq(tenantSubscriptions.restaurantId, tenantId),
+        eq(tenantSubscriptions.status, 'ACTIVE')
+      )
+    )
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+export async function checkFreePlanBillLimit(
+  tx: DbExecutor,
+  tenantId: string,
+  timezone = 'Asia/Kolkata'
+): Promise<
+  | { allowed: true }
+  | { allowed: false; error: string; code: 'FREE_PLAN_BILL_LIMIT_REACHED'; status: 403 }
+> {
+  const activeSub = await findActivePaidSubscription(tx, tenantId);
+  if (activeSub) {
+    return { allowed: true };
+  }
+
+  const countRows = await tx
+    .select({ value: count() })
+    .from(bills)
+    .where(
+      and(
+        eq(bills.restaurantId, tenantId),
+        eq(bills.status, 'FINALIZED'),
+        sql`${bills.finalizedAt} >= (date_trunc('month', now() AT TIME ZONE ${timezone}) AT TIME ZONE ${timezone})`
+      )
+    );
+
+  const used = Number(countRows[0]?.value || 0);
+  if (used >= FREE_PLAN_LIMITS.monthlyBillsMax) {
+    return {
+      allowed: false,
+      error: `Free plan is limited to ${FREE_PLAN_LIMITS.monthlyBillsMax} bills per month. Upgrade your plan for unlimited billing.`,
+      code: 'FREE_PLAN_BILL_LIMIT_REACHED',
+      status: 403,
+    };
+  }
+
+  return { allowed: true };
+}
+
+export async function checkFreePlanMenuLimit(
+  tx: DbExecutor,
+  tenantId: string
+): Promise<
+  | { allowed: true }
+  | { allowed: false; error: string; code: 'FREE_PLAN_MENU_LIMIT_REACHED'; status: 403 }
+> {
+  const activeSub = await findActivePaidSubscription(tx, tenantId);
+  if (activeSub) {
+    return { allowed: true };
+  }
+
+  const countRows = await tx
+    .select({ value: count() })
+    .from(menuItems)
+    .where(eq(menuItems.restaurantId, tenantId));
+
+  const used = Number(countRows[0]?.value || 0);
+  if (used >= FREE_PLAN_LIMITS.menuItemsMax) {
+    return {
+      allowed: false,
+      error: `Free plan is limited to ${FREE_PLAN_LIMITS.menuItemsMax} menu items. Upgrade your plan for unlimited menu items.`,
+      code: 'FREE_PLAN_MENU_LIMIT_REACHED',
+      status: 403,
+    };
+  }
+
+  return { allowed: true };
 }

@@ -1,11 +1,20 @@
 import crypto from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getAdminDb } from '../db/client.js';
 import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
-import { auditLogs, categories, menuItems, restaurants, tenantMemberships } from '../db/schema.js';
+import {
+  auditLogs,
+  bills,
+  categories,
+  menuItems,
+  restaurants,
+  tenantMemberships,
+  tenantSubscriptions,
+} from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { sanitizeRestaurantForRole } from '../lib/security.js';
+import { buildPlanUsageSummary } from '../lib/subscription-service.js';
 import {
   cashierCodeActionSchema,
   createRestaurantSchema,
@@ -68,12 +77,52 @@ onboardingRoutes.get('/me', async (c) => {
   const memberships = c.get('memberships');
   const tenantCtx = c.get('tenantCtx');
   let restaurant = c.get('activeRestaurant');
+  let planUsage = null;
 
-  if (tenantCtx && !restaurant) {
-    const [rows] = await withTenantReadBatch(tenantCtx, (db) => [
-      db.select().from(restaurants).where(eq(restaurants.id, tenantCtx.tenantId)),
-    ]);
-    restaurant = rows[0] ?? null;
+  if (tenantCtx) {
+    const tz = restaurant?.timezone || 'Asia/Kolkata';
+    const [subRows, billCountRows, menuCountRows, restRows] = await withTenantReadBatch(
+      tenantCtx,
+      (db) => [
+        db
+          .select({ planCode: tenantSubscriptions.planCode })
+          .from(tenantSubscriptions)
+          .where(
+            and(
+              eq(tenantSubscriptions.restaurantId, tenantCtx.tenantId),
+              eq(tenantSubscriptions.status, 'ACTIVE')
+            )
+          )
+          .limit(1),
+        db
+          .select({ value: count() })
+          .from(bills)
+          .where(
+            and(
+              eq(bills.restaurantId, tenantCtx.tenantId),
+              eq(bills.status, 'FINALIZED'),
+              sql`${bills.finalizedAt} >= (date_trunc('month', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`
+            )
+          ),
+        db
+          .select({ value: count() })
+          .from(menuItems)
+          .where(eq(menuItems.restaurantId, tenantCtx.tenantId)),
+        ...(restaurant
+          ? []
+          : [db.select().from(restaurants).where(eq(restaurants.id, tenantCtx.tenantId))]),
+      ]
+    );
+
+    if (!restaurant && restRows) {
+      restaurant = (restRows as Array<typeof restaurants.$inferSelect>)[0] ?? null;
+    }
+
+    planUsage = buildPlanUsageSummary({
+      activePlanCode: subRows[0]?.planCode,
+      monthlyBillsUsed: Number(billCountRows[0]?.value || 0),
+      menuItemsUsed: Number(menuCountRows[0]?.value || 0),
+    });
   }
 
   return c.json({
@@ -82,6 +131,7 @@ onboardingRoutes.get('/me', async (c) => {
     activeTenantId: tenantCtx?.tenantId ?? null,
     activeRole: tenantCtx?.role ?? null,
     restaurant: sanitizeRestaurantForRole(restaurant, tenantCtx?.role),
+    planUsage,
   });
 });
 
@@ -112,6 +162,10 @@ onboardingRoutes.post('/restaurants', async (c) => {
         address: input.address || null,
         phone: input.phone || null,
         gstin: input.gstin || null,
+        fssaiNumber: input.fssaiNumber || null,
+        showPhoneOnReceipt: input.showPhoneOnReceipt,
+        showGstinOnReceipt: input.showGstinOnReceipt,
+        showFssaiOnReceipt: input.showFssaiOnReceipt,
         currency: input.currency,
         timezone: input.timezone,
         taxMode: input.taxMode,
@@ -293,6 +347,10 @@ onboardingRoutes.put('/restaurant/profile', requireOwner, async (c) => {
         phone: input.phone || null,
         logoUrl: input.logoUrl !== undefined ? input.logoUrl || null : undefined,
         gstin: input.gstin || null,
+        fssaiNumber: input.fssaiNumber || null,
+        showPhoneOnReceipt: input.showPhoneOnReceipt,
+        showGstinOnReceipt: input.showGstinOnReceipt,
+        showFssaiOnReceipt: input.showFssaiOnReceipt,
         currency: input.currency,
         timezone: input.timezone,
         taxMode: input.taxMode,

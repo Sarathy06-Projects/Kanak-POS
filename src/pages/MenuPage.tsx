@@ -95,7 +95,7 @@ const MenuItemRow = memo(function MenuItemRow({
 });
 
 export function MenuPage() {
-  const { restaurant } = useAuth();
+  const { restaurant, adjustPlanUsage } = useAuth();
   const { showToast } = useToast();
   const currency = restaurant?.currency || 'INR';
 
@@ -293,6 +293,10 @@ export function MenuPage() {
         setItems((prev) =>
           [...prev, res.item].sort((a, b) => a.name.localeCompare(b.name))
         );
+        adjustPlanUsage((prev) => ({
+          ...prev,
+          menuItemsUsed: prev.menuItemsUsed + 1,
+        }));
         showToast('Menu item added', 'success');
       }
       setItemModalOpen(false);
@@ -331,6 +335,10 @@ export function MenuPage() {
       try {
         await api.deleteMenuItem(item.id);
         setItems((prev) => prev.filter((it) => it.id !== item.id));
+        adjustPlanUsage((prev) => ({
+          ...prev,
+          menuItemsUsed: Math.max(0, prev.menuItemsUsed - 1),
+        }));
         showToast('Menu item deleted', 'success');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Failed to delete item', 'error');

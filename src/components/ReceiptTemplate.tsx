@@ -62,12 +62,17 @@ export function ReceiptTemplate({
             {restaurant.address}
           </div>
         )}
-        {restaurant.phone && (
+        {restaurant.phone && restaurant.showPhoneOnReceipt !== false && (
           <div className="mt-0.5 text-[11px] [overflow-wrap:anywhere]">Tel: {restaurant.phone}</div>
         )}
-        {restaurant.gstin && (
+        {restaurant.gstin && restaurant.showGstinOnReceipt !== false && (
           <div className="mt-0.5 text-[11px] font-semibold [overflow-wrap:anywhere]">
             GSTIN: {restaurant.gstin}
+          </div>
+        )}
+        {restaurant.fssaiNumber && restaurant.showFssaiOnReceipt !== false && (
+          <div className="mt-0.5 text-[11px] font-medium [overflow-wrap:anywhere]">
+            FSSAI: {restaurant.fssaiNumber}
           </div>
         )}
       </div>

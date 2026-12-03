@@ -3,6 +3,7 @@ import { parseDecimalToPaise, parsePercentToBps } from './billing-math.js';
 import { isSafeAssetOrHttpsUrl } from './security.js';
 
 const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+const fssaiRegex = /^[0-9]{14}$/;
 
 export const taxModeEnum = z.enum(['NONE', 'EXCLUSIVE', 'INCLUSIVE']);
 export const paymentMethodEnum = z.enum(['CASH', 'UPI', 'CARD']);
@@ -23,6 +24,18 @@ export const createRestaurantSchema = z.object({
     .refine((val) => val === '' || gstinRegex.test(val), {
       message: 'GSTIN must be a valid 15-character format (e.g. 29ABCDE1234F1Z5)',
     }),
+  fssaiNumber: z
+    .string()
+    .trim()
+    .transform((val) => val.replace(/\s+/g, ''))
+    .optional()
+    .default('')
+    .refine((val) => val === '' || fssaiRegex.test(val), {
+      message: 'FSSAI licence number must be 14 digits (e.g. 11223344556677)',
+    }),
+  showPhoneOnReceipt: z.boolean().optional().default(true),
+  showGstinOnReceipt: z.boolean().optional().default(true),
+  showFssaiOnReceipt: z.boolean().optional().default(true),
   currency: z.string().trim().min(3).max(5).optional().default('INR'),
   timezone: z.string().trim().min(2).max(60).optional().default('Asia/Kolkata'),
   taxMode: taxModeEnum.optional().default('EXCLUSIVE'),
@@ -66,6 +79,18 @@ export const updateRestaurantSchema = z.object({
     .refine((val) => val === '' || gstinRegex.test(val), {
       message: 'GSTIN must be a valid 15-character format (e.g. 29ABCDE1234F1Z5)',
     }),
+  fssaiNumber: z
+    .string()
+    .trim()
+    .transform((val) => val.replace(/\s+/g, ''))
+    .optional()
+    .default('')
+    .refine((val) => val === '' || fssaiRegex.test(val), {
+      message: 'FSSAI licence number must be 14 digits (e.g. 11223344556677)',
+    }),
+  showPhoneOnReceipt: z.boolean().optional().default(true),
+  showGstinOnReceipt: z.boolean().optional().default(true),
+  showFssaiOnReceipt: z.boolean().optional().default(true),
   currency: z.string().trim().min(3).max(5).optional().default('INR'),
   timezone: z.string().trim().min(2).max(60).optional().default('Asia/Kolkata'),
   taxMode: taxModeEnum,

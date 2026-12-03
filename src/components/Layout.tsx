@@ -32,6 +32,7 @@ export function Layout({ children }: { children: ReactNode }) {
     activeRole,
     effectiveRole,
     cashierModeLocked,
+    planUsage,
     toggleCashierMode,
     switchRestaurant,
     signOut,
@@ -304,6 +305,32 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {planUsage && !planUsage.isPaid && (
+              <Link
+                to={isOwner ? '/pricing' : '#'}
+                onClick={(e) => {
+                  if (!isOwner) e.preventDefault();
+                }}
+                title="Free plan includes up to 20 bills per month and 20 menu items"
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+                  (planUsage.monthlyBillsLimit !== null &&
+                    planUsage.monthlyBillsUsed >= planUsage.monthlyBillsLimit) ||
+                  (planUsage.menuItemsLimit !== null &&
+                    planUsage.menuItemsUsed >= planUsage.menuItemsLimit)
+                    ? 'border-[#FF3B30]/25 bg-[#FF3B30]/[0.08] text-[#C41E15]'
+                    : 'border-black/[0.08] bg-white text-[#3A3A3C] hover:border-black/20'
+                }`}
+              >
+                <span className="hidden font-semibold text-[#1D1D1F] sm:inline">Free Plan ·</span>
+                <span>
+                  {planUsage.monthlyBillsUsed}/{planUsage.monthlyBillsLimit ?? 20} Bills/mo
+                </span>
+                <span className="hidden text-black/20 md:inline">·</span>
+                <span className="hidden md:inline">
+                  {planUsage.menuItemsUsed}/{planUsage.menuItemsLimit ?? 20} Menu
+                </span>
+              </Link>
+            )}
             {isOwner && (
               <Link
                 to="/pricing"

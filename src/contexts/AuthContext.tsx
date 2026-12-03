@@ -19,6 +19,7 @@ import { clearAllTenantCaches } from '../lib/tenant-cache';
 import type {
   AuthUser,
   MembershipSummary,
+  PlanUsageSummary,
   ReceiptDocument,
   Restaurant,
   TenantRole,
@@ -35,8 +36,10 @@ interface AuthContextValue {
   effectiveRole: TenantRole | null;
   cashierModeLocked: boolean;
   restaurant: Restaurant | null;
+  planUsage: PlanUsageSummary | null;
   refreshMe: (forceSessionRefresh?: boolean) => Promise<void>;
   updateRestaurantState: (restaurant: Restaurant) => void;
+  adjustPlanUsage: (updater: (prev: PlanUsageSummary) => PlanUsageSummary) => void;
   switchRestaurant: (restaurantId: string) => Promise<void>;
   toggleCashierMode: (locked: boolean) => void;
   signOut: () => Promise<void>;
@@ -72,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [activeRole, setActiveRole] = useState<TenantRole | null>(null);
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [planUsage, setPlanUsage] = useState<PlanUsageSummary | null>(null);
   const [cashierModeLocked, setCashierModeLocked] = useState(false);
   const [printDoc, setPrintDoc] = useState<ReceiptDocument | null>(null);
 
@@ -84,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setActiveTenantId(null);
         setActiveRole(null);
         setRestaurant(null);
+        setPlanUsage(null);
         setLoading(false);
         return;
       }
@@ -104,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setActiveTenantId(me.activeTenantId);
       setActiveRole(me.activeRole);
       setRestaurant(me.restaurant);
+      setPlanUsage(me.planUsage ?? null);
 
       if (me.activeTenantId && getStoredTenantId() !== me.activeTenantId) {
         setStoredTenantId(me.activeTenantId);
@@ -118,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setActiveTenantId(null);
       setActiveRole(null);
       setRestaurant(null);
+      setPlanUsage(null);
     } finally {
       setLoading(false);
     }
@@ -152,6 +159,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updateRestaurantState = useCallback((nextRestaurant: Restaurant) => {
     setRestaurant(nextRestaurant);
+  }, []);
+
+  const adjustPlanUsage = useCallback((updater: (prev: PlanUsageSummary) => PlanUsageSummary) => {
+    setPlanUsage((prev) => (prev ? updater(prev) : prev));
   }, []);
 
   const switchRestaurant = useCallback(
@@ -243,8 +254,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       effectiveRole,
       cashierModeLocked,
       restaurant,
+      planUsage,
       refreshMe,
       updateRestaurantState,
+      adjustPlanUsage,
       switchRestaurant,
       toggleCashierMode: setCashierModeLocked,
       signOut,
@@ -259,8 +272,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       effectiveRole,
       cashierModeLocked,
       restaurant,
+      planUsage,
       refreshMe,
       updateRestaurantState,
+      adjustPlanUsage,
       switchRestaurant,
       signOut,
       printReceipt,

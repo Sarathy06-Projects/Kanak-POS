@@ -3,6 +3,21 @@ import { divRoundHalfUp } from './billing-math.js';
 export type PlanCode = 'BASIC' | 'GROWTH';
 export type BillingPeriod = 'MONTHLY' | 'YEARLY';
 
+export const FREE_PLAN_LIMITS = {
+  monthlyBillsMax: 20,
+  menuItemsMax: 20,
+} as const;
+
+export interface PlanUsageSummary {
+  isPaid: boolean;
+  planCode: PlanCode | null;
+  planName: string;
+  monthlyBillsUsed: number;
+  monthlyBillsLimit: number | null;
+  menuItemsUsed: number;
+  menuItemsLimit: number | null;
+}
+
 export interface PlanDefinition {
   code: PlanCode;
   name: string;

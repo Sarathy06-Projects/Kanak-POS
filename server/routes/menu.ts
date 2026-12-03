@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
 import { categories, menuItems } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
+import { checkFreePlanMenuLimit } from '../lib/subscription-service.js';
 import {
   categoryInputSchema,
   menuItemAvailabilitySchema,
@@ -153,7 +154,10 @@ menuRoutes.delete('/categories/:id', requireOwner, async (c) => {
   });
 
   if ('error' in result) {
-    return c.json({ error: result.error }, result.status);
+    return c.json(
+      { error: result.error, ...('code' in result && result.code ? { code: result.code } : {}) },
+      result.status
+    );
   }
   return c.json({ deleted: result.deleted });
 });
@@ -177,6 +181,15 @@ menuRoutes.post('/menu-items', requireOwner, async (c) => {
       return { error: 'Selected category does not belong to this restaurant', status: 400 as const };
     }
 
+    const limitCheck = await checkFreePlanMenuLimit(tx, ctx.tenantId);
+    if (!limitCheck.allowed) {
+      return {
+        error: limitCheck.error,
+        code: limitCheck.code,
+        status: limitCheck.status,
+      };
+    }
+
     const [item] = await tx
       .insert(menuItems)
       .values({
@@ -194,7 +207,10 @@ menuRoutes.post('/menu-items', requireOwner, async (c) => {
   });
 
   if ('error' in result) {
-    return c.json({ error: result.error }, result.status);
+    return c.json(
+      { error: result.error, ...('code' in result && result.code ? { code: result.code } : {}) },
+      result.status
+    );
   }
   return c.json({ item: result.item }, result.status);
 });
@@ -222,6 +238,15 @@ menuRoutes.put('/menu-items/:id', requireOwner, async (c) => {
       return { error: 'Selected category does not belong to this restaurant', status: 400 as const };
     }
 
+    const limitCheck = await checkFreePlanMenuLimit(tx, ctx.tenantId);
+    if (!limitCheck.allowed) {
+      return {
+        error: limitCheck.error,
+        code: limitCheck.code,
+        status: limitCheck.status,
+      };
+    }
+
     const [item] = await tx
       .update(menuItems)
       .set({
@@ -243,7 +268,10 @@ menuRoutes.put('/menu-items/:id', requireOwner, async (c) => {
   });
 
   if ('error' in result) {
-    return c.json({ error: result.error }, result.status);
+    return c.json(
+      { error: result.error, ...('code' in result && result.code ? { code: result.code } : {}) },
+      result.status
+    );
   }
   return c.json({ item: result.item });
 });

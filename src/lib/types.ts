@@ -30,6 +30,10 @@ export interface Restaurant {
   logoKey: string | null;
   logoUrl: string | null;
   gstin: string | null;
+  fssaiNumber: string | null;
+  showPhoneOnReceipt: boolean;
+  showGstinOnReceipt: boolean;
+  showFssaiOnReceipt: boolean;
   currency: string;
   timezone: string;
   taxMode: TaxMode;
@@ -158,12 +162,23 @@ export interface DashboardData {
   restaurant: Restaurant;
 }
 
+export interface PlanUsageSummary {
+  isPaid: boolean;
+  planCode: PlanCode | null;
+  planName: string;
+  monthlyBillsUsed: number;
+  monthlyBillsLimit: number | null;
+  menuItemsUsed: number;
+  menuItemsLimit: number | null;
+}
+
 export interface MeResponse {
   user: AuthUser;
   memberships: MembershipSummary[];
   activeTenantId: string | null;
   activeRole: TenantRole | null;
   restaurant: Restaurant | null;
+  planUsage?: PlanUsageSummary | null;
 }
 
 export interface ReceiptDocument {
@@ -291,6 +306,7 @@ export interface PublicDigitalReceipt {
   restaurantAddress: string | null;
   restaurantPhone: string | null;
   restaurantGstin: string | null;
+  restaurantFssai: string | null;
   receiptFooter: string | null;
   receiptPaperWidth: PaperWidth;
   timezone: string;

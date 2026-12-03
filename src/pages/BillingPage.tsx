@@ -213,7 +213,7 @@ const CartLineRow = memo(function CartLineRow({
 });
 
 export function BillingPage() {
-  const { restaurant, effectiveRole, printReceipt } = useAuth();
+  const { restaurant, effectiveRole, printReceipt, adjustPlanUsage } = useAuth();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -515,6 +515,12 @@ export function BillingPage() {
           items: res.items,
         };
         setFinalizedReceipt(doc);
+        if (!res.idempotentReplay) {
+          adjustPlanUsage((prev) => ({
+            ...prev,
+            monthlyBillsUsed: prev.monthlyBillsUsed + 1,
+          }));
+        }
         showToast(
           res.idempotentReplay
             ? `Returned finalized bill ${res.bill.billNumber}`

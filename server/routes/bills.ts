@@ -5,6 +5,7 @@ import { auditLogs, billItems, bills, menuItems, printJobs, restaurants, whatsap
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { computeBillTotals, type DiscountInput, type TaxMode } from '../lib/billing-math.js';
 import { sanitizeRestaurantForRole } from '../lib/security.js';
+import { checkFreePlanBillLimit } from '../lib/subscription-service.js';
 import { billMutationSchema, cancelBillSchema, parseUuidParam } from '../lib/validators.js';
 
 export const billRoutes = new Hono<AppEnv>();
@@ -331,6 +332,21 @@ billRoutes.post('/bills', requireTenant, async (c) => {
       return { error: 'Restaurant record not found', status: 404 as const };
     }
 
+    if (input.action === 'FINALIZE') {
+      const limitCheck = await checkFreePlanBillLimit(
+        tx,
+        ctx.tenantId,
+        restaurant.timezone || 'Asia/Kolkata'
+      );
+      if (!limitCheck.allowed) {
+        return {
+          error: limitCheck.error,
+          code: limitCheck.code,
+          status: limitCheck.status,
+        };
+      }
+    }
+
     let computed;
     try {
       computed = computeBillTotals(authoritativeLines, discountInput, {
@@ -487,7 +503,13 @@ billRoutes.post('/bills', requireTenant, async (c) => {
   });
 
   if ('error' in outcome) {
-    return c.json({ error: outcome.error }, outcome.status);
+    return c.json(
+      {
+        error: outcome.error,
+        ...('code' in outcome && outcome.code ? { code: outcome.code } : {}),
+      },
+      outcome.status
+    );
   }
 
   return c.json(

@@ -1,3 +1,10 @@
+-- Ensure compliance & receipt visibility columns exist on existing databases
+ALTER TABLE public.restaurants
+  ADD COLUMN IF NOT EXISTS fssai_number text,
+  ADD COLUMN IF NOT EXISTS show_phone_on_receipt boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_gstin_on_receipt boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_fssai_on_receipt boolean NOT NULL DEFAULT true;
+
 -- Force RLS so even table owners cannot accidentally bypass when role switches,
 -- and grant restricted app role access to public schema tables.
 GRANT USAGE ON SCHEMA public TO restaurantos_app;
@@ -187,7 +194,9 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  SELECT name, address, phone, gstin, receipt_footer, receipt_paper_width, timezone
+  SELECT name, address, phone, gstin, fssai_number,
+         show_phone_on_receipt, show_gstin_on_receipt, show_fssai_on_receipt,
+         receipt_footer, receipt_paper_width, timezone
   INTO v_rest
   FROM public.restaurants
   WHERE id = v_link.restaurant_id
@@ -231,8 +240,9 @@ BEGIN
     'customerName', v_bill.customer_name,
     'restaurantName', v_rest.name,
     'restaurantAddress', v_rest.address,
-    'restaurantPhone', v_rest.phone,
-    'restaurantGstin', v_rest.gstin,
+    'restaurantPhone', CASE WHEN v_rest.show_phone_on_receipt THEN v_rest.phone ELSE NULL END,
+    'restaurantGstin', CASE WHEN v_rest.show_gstin_on_receipt THEN v_rest.gstin ELSE NULL END,
+    'restaurantFssai', CASE WHEN v_rest.show_fssai_on_receipt THEN v_rest.fssai_number ELSE NULL END,
     'receiptFooter', v_rest.receipt_footer,
     'receiptPaperWidth', v_rest.receipt_paper_width,
     'timezone', v_rest.timezone,

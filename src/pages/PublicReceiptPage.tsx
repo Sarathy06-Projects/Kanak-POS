@@ -95,6 +95,11 @@ export function PublicReceiptPage() {
                 GSTIN: {receipt.restaurantGstin}
               </p>
             )}
+            {receipt.restaurantFssai && (
+              <p className="mt-0.5 text-[11px] font-medium text-[#3A3A3C]">
+                FSSAI: {receipt.restaurantFssai}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1 border-b border-dashed border-black/15 py-3 text-[11.5px]">

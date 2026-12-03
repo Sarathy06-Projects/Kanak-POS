@@ -104,6 +104,10 @@ export const api = {
     address?: string;
     phone?: string;
     gstin?: string;
+    fssaiNumber?: string;
+    showPhoneOnReceipt?: boolean;
+    showGstinOnReceipt?: boolean;
+    showFssaiOnReceipt?: boolean;
     currency?: string;
     timezone?: string;
     taxMode?: TaxMode;
@@ -151,6 +155,10 @@ export const api = {
     phone?: string;
     logoUrl?: string | null;
     gstin?: string;
+    fssaiNumber?: string;
+    showPhoneOnReceipt?: boolean;
+    showGstinOnReceipt?: boolean;
+    showFssaiOnReceipt?: boolean;
     currency: string;
     timezone: string;
     taxMode: TaxMode;

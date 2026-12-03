@@ -1,6 +1,15 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Store, KeyRound, LogOut, Sparkles } from 'lucide-react';
+import {
+  Store,
+  KeyRound,
+  LogOut,
+  Sparkles,
+  Building2,
+  ShieldCheck,
+  SlidersHorizontal,
+  ArrowRight,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, setStoredTenantId } from '../lib/api';
@@ -23,6 +32,10 @@ export function OnboardingPage() {
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [gstin, setGstin] = useState('');
+  const [fssaiNumber, setFssaiNumber] = useState('');
+  const [showPhoneOnReceipt, setShowPhoneOnReceipt] = useState(true);
+  const [showGstinOnReceipt, setShowGstinOnReceipt] = useState(true);
+  const [showFssaiOnReceipt, setShowFssaiOnReceipt] = useState(true);
   const [taxMode, setTaxMode] = useState<TaxMode>('EXCLUSIVE');
   const [taxRatePercent, setTaxRatePercent] = useState('5');
   const [splitGst, setSplitGst] = useState(true);
@@ -42,6 +55,10 @@ export function OnboardingPage() {
         address,
         phone,
         gstin,
+        fssaiNumber,
+        showPhoneOnReceipt,
+        showGstinOnReceipt,
+        showFssaiOnReceipt,
         currency: 'INR',
         timezone: 'Asia/Kolkata',
         taxMode,
@@ -85,9 +102,10 @@ export function OnboardingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F5F7] px-4 py-10 sm:px-6">
-      <div className="mx-auto max-w-2xl">
-        <div className="mb-7 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#F5F5F7] px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-3xl">
+        {/* Top Bar */}
+        <header className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div>
             <KanakLogo className="mb-3 h-[22px] w-auto" />
             <h1 className="text-[28px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
@@ -101,17 +119,17 @@ export function OnboardingPage() {
             <LogOut className="h-3.5 w-3.5" />
             Sign Out
           </button>
-        </div>
+        </header>
 
         {/* Role Selector */}
         <div className="mb-6 grid gap-3 sm:grid-cols-2">
           <button
             type="button"
             onClick={() => setTab('owner')}
-            className={`flex items-center gap-3.5 rounded-2xl border p-4 text-left transition-all ${
+            className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border p-4 text-left transition-colors ${
               tab === 'owner'
-                ? 'border-[#0071E3] bg-white ring-4 ring-[#0071E3]/12'
-                : 'border-black/[0.07] bg-white/70 hover:bg-white'
+                ? 'border-[#0071E3] bg-white'
+                : 'border-black/[0.08] bg-white/75 hover:bg-white'
             }`}
           >
             <div
@@ -134,10 +152,10 @@ export function OnboardingPage() {
           <button
             type="button"
             onClick={() => setTab('cashier')}
-            className={`flex items-center gap-3.5 rounded-2xl border p-4 text-left transition-all ${
+            className={`flex cursor-pointer items-center gap-3.5 rounded-2xl border p-4 text-left transition-colors ${
               tab === 'cashier'
-                ? 'border-[#0071E3] bg-white ring-4 ring-[#0071E3]/12'
-                : 'border-black/[0.07] bg-white/70 hover:bg-white'
+                ? 'border-[#0071E3] bg-white'
+                : 'border-black/[0.08] bg-white/75 hover:bg-white'
             }`}
           >
             <div
@@ -160,18 +178,22 @@ export function OnboardingPage() {
 
         {tab === 'owner' ? (
           <form onSubmit={handleCreateRestaurant} className="space-y-5">
-            <div className="apple-card p-6 space-y-4">
-              <div>
-                <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[#1D1D1F]">
-                  Restaurant Details
-                </h2>
-                <p className="text-xs text-[#6E6E73]">
-                  Only your restaurant name is required now. All fields remain editable later.
-                </p>
+            {/* Section 1: Business Identity */}
+            <section className="rounded-2xl border border-black/[0.08] bg-white p-6">
+              <div className="mb-5 flex items-center gap-2.5 border-b border-black/[0.06] pb-4">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0071E3]/10 text-[#0071E3]">
+                  <Building2 className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1D1D1F]">Business Identity</h2>
+                  <p className="text-xs text-[#6E6E73]">
+                    Only your restaurant name is required now. Everything stays editable later.
+                  </p>
+                </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
+              <div className="space-y-4">
+                <div>
                   <label htmlFor="rest-name" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
                     Restaurant Name <span className="text-[#FF3B30]">*</span>
                   </label>
@@ -187,35 +209,6 @@ export function OnboardingPage() {
                 </div>
 
                 <div>
-                  <label htmlFor="rest-phone" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
-                    Phone (Optional)
-                  </label>
-                  <input
-                    id="rest-phone"
-                    type="text"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+91 98765 43210"
-                    className="apple-input"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="rest-gstin" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
-                    GSTIN (Optional)
-                  </label>
-                  <input
-                    id="rest-gstin"
-                    type="text"
-                    value={gstin}
-                    onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                    placeholder="29ABCDE1234F1Z5"
-                    maxLength={15}
-                    className="apple-input font-mono-receipt uppercase"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
                   <label htmlFor="rest-addr" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
                     Address (Optional)
                   </label>
@@ -229,102 +222,217 @@ export function OnboardingPage() {
                   />
                 </div>
               </div>
-            </div>
+            </section>
 
-            {/* Apple System-Settings Grouped Tax Section */}
-            <div className="apple-inset-group divide-y divide-black/[0.06]">
-              <div className="p-5 space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-[#86868B]">
-                  Tax Configuration (INR Default)
+            {/* Section 2: Contact & Statutory Licences */}
+            <section className="overflow-hidden rounded-2xl border border-black/[0.08] bg-white">
+              <div className="flex items-center gap-2.5 border-b border-black/[0.06] px-6 py-4">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#34C759]/12 text-[#17722F]">
+                  <ShieldCheck className="h-4 w-4" />
                 </div>
-                <AppleSegmented
-                  value={taxMode}
-                  onChange={setTaxMode}
-                  fullWidth
-                  options={[
-                    { value: 'EXCLUSIVE', label: 'Exclusive GST' },
-                    { value: 'INCLUSIVE', label: 'Inclusive GST' },
-                    { value: 'NONE', label: 'No Tax (0%)' },
-                  ]}
-                />
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
+                    Contact &amp; Statutory Licences
+                  </h2>
+                  <p className="text-xs text-[#6E6E73]">
+                    Choose which details appear on printed and digital customer receipts
+                  </p>
+                </div>
               </div>
 
-              {taxMode !== 'NONE' && (
-                <>
-                  <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-                    <div>
-                      <div className="text-[13.5px] font-medium text-[#1D1D1F]">GST Rate (%)</div>
-                      <div className="text-xs text-[#6E6E73]">Standard Indian restaurant GST is 5%</div>
-                    </div>
+              <div className="divide-y divide-black/[0.06]">
+                <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="rest-phone" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                      Phone Number (Optional)
+                    </label>
                     <input
+                      id="rest-phone"
                       type="text"
-                      value={taxRatePercent}
-                      onChange={(e) => setTaxRatePercent(e.target.value)}
-                      className="h-9 w-24 rounded-lg border border-black/[0.12] bg-[#F5F5F7] px-3 text-right font-mono-receipt text-sm font-semibold focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                      className="apple-input"
                     />
                   </div>
+                  <div className="flex items-center justify-between gap-3 sm:w-48 sm:justify-end sm:pt-5">
+                    <span className="text-xs font-medium text-[#6E6E73]">Show on receipt</span>
+                    <AppleSwitch
+                      checked={showPhoneOnReceipt}
+                      onChange={setShowPhoneOnReceipt}
+                      label="Show phone number on receipt"
+                    />
+                  </div>
+                </div>
 
-                  <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+                <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="rest-gstin" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                      GSTIN (Optional)
+                    </label>
+                    <input
+                      id="rest-gstin"
+                      type="text"
+                      value={gstin}
+                      onChange={(e) => setGstin(e.target.value.toUpperCase())}
+                      placeholder="29ABCDE1234F1Z5"
+                      maxLength={15}
+                      className="apple-input font-mono-receipt uppercase"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 sm:w-48 sm:justify-end sm:pt-5">
+                    <span className="text-xs font-medium text-[#6E6E73]">Show on receipt</span>
+                    <AppleSwitch
+                      checked={showGstinOnReceipt}
+                      onChange={setShowGstinOnReceipt}
+                      label="Show GSTIN on receipt"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <label htmlFor="rest-fssai" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                      FSSAI Licence Number (Optional · 14 digits)
+                    </label>
+                    <input
+                      id="rest-fssai"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={14}
+                      value={fssaiNumber}
+                      onChange={(e) => setFssaiNumber(e.target.value.replace(/\D/g, '').slice(0, 14))}
+                      placeholder="11223344556677"
+                      className="apple-input font-mono-receipt"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 sm:w-48 sm:justify-end sm:pt-5">
+                    <span className="text-xs font-medium text-[#6E6E73]">Show on receipt</span>
+                    <AppleSwitch
+                      checked={showFssaiOnReceipt}
+                      onChange={setShowFssaiOnReceipt}
+                      label="Show FSSAI licence number on receipt"
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Section 3: Tax & Starter Menu */}
+            <section className="overflow-hidden rounded-2xl border border-black/[0.08] bg-white">
+              <div className="flex items-center gap-2.5 border-b border-black/[0.06] px-6 py-4">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FF9500]/12 text-[#B25E00]">
+                  <SlidersHorizontal className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
+                    Tax &amp; Starter Menu
+                  </h2>
+                  <p className="text-xs text-[#6E6E73]">INR &amp; Asia/Kolkata defaults</p>
+                </div>
+              </div>
+
+              <div className="divide-y divide-black/[0.06]">
+                <div className="space-y-3 p-6">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-[#86868B]">
+                    Tax Configuration
+                  </div>
+                  <AppleSegmented
+                    value={taxMode}
+                    onChange={setTaxMode}
+                    fullWidth
+                    options={[
+                      { value: 'EXCLUSIVE', label: 'Exclusive GST' },
+                      { value: 'INCLUSIVE', label: 'Inclusive GST' },
+                      { value: 'NONE', label: 'No Tax (0%)' },
+                    ]}
+                  />
+                </div>
+
+                {taxMode !== 'NONE' && (
+                  <>
+                    <div className="flex items-center justify-between gap-4 px-6 py-4">
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#1D1D1F]">GST Rate (%)</div>
+                        <div className="text-xs text-[#6E6E73]">Standard Indian restaurant GST is 5%</div>
+                      </div>
+                      <input
+                        type="text"
+                        value={taxRatePercent}
+                        onChange={(e) => setTaxRatePercent(e.target.value)}
+                        className="h-9 w-24 rounded-lg border border-black/[0.12] bg-[#F5F5F7] px-3 text-right font-mono-receipt text-sm font-semibold focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 px-6 py-4">
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#1D1D1F]">
+                          Split into CGST + SGST
+                        </div>
+                        <div className="text-xs text-[#6E6E73]">Show equal central &amp; state breakdown</div>
+                      </div>
+                      <AppleSwitch
+                        checked={splitGst}
+                        onChange={setSplitGst}
+                        label="Split into CGST and SGST"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="flex items-center justify-between gap-4 px-6 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0071E3]/10 text-[#0071E3]">
+                      <Sparkles className="h-4 w-4" />
+                    </div>
                     <div>
                       <div className="text-[13.5px] font-medium text-[#1D1D1F]">
-                        Split into CGST + SGST
+                        Include starter Indian menu
                       </div>
-                      <div className="text-xs text-[#6E6E73]">Show equal central &amp; state breakdown</div>
-                    </div>
-                    <AppleSwitch
-                      checked={splitGst}
-                      onChange={setSplitGst}
-                      label="Split into CGST and SGST"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0071E3]/10 text-[#0071E3]">
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <div className="text-[13.5px] font-medium text-[#1D1D1F]">
-                      Include starter Indian menu
-                    </div>
-                    <div className="text-xs text-[#6E6E73]">
-                      Pre-fills 5 categories &amp; 11 editable items to bill right away
+                      <div className="text-xs text-[#6E6E73]">
+                        Pre-fills 5 categories &amp; 11 editable items to bill right away
+                      </div>
                     </div>
                   </div>
+                  <AppleSwitch
+                    checked={seedStarterMenu}
+                    onChange={setSeedStarterMenu}
+                    label="Start with a sample Indian menu"
+                  />
                 </div>
-                <AppleSwitch
-                  checked={seedStarterMenu}
-                  onChange={setSeedStarterMenu}
-                  label="Start with a sample Indian menu"
+              </div>
+            </section>
+
+            {/* Section 4: Receipt Footer & Launch */}
+            <section className="rounded-2xl border border-black/[0.08] bg-white p-6">
+              <div className="mb-4">
+                <label htmlFor="rest-footer" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                  Receipt Footer Message
+                </label>
+                <input
+                  id="rest-footer"
+                  type="text"
+                  value={receiptFooter}
+                  onChange={(e) => setReceiptFooter(e.target.value)}
+                  className="apple-input"
                 />
               </div>
-            </div>
 
-            <div className="apple-card p-5">
-              <label htmlFor="rest-footer" className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
-                Receipt Footer Message
-              </label>
-              <input
-                id="rest-footer"
-                type="text"
-                value={receiptFooter}
-                onChange={(e) => setReceiptFooter(e.target.value)}
-                className="apple-input"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="apple-btn-primary min-h-12 w-full text-[14.5px]"
-            >
-              {submitting ? 'Setting up workspace...' : 'Complete Setup & Open Dashboard'}
-            </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="apple-btn-primary min-h-11 w-full text-[14px]"
+              >
+                <span>{submitting ? 'Setting up workspace...' : 'Complete Setup & Open Dashboard'}</span>
+                {!submitting && <ArrowRight className="h-4 w-4" />}
+              </button>
+            </section>
           </form>
         ) : (
-          <form onSubmit={handleJoinCashier} className="apple-card space-y-4 p-6">
+          <form
+            onSubmit={handleJoinCashier}
+            className="space-y-4 rounded-2xl border border-black/[0.08] bg-white p-6"
+          >
             <div>
               <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-[#1D1D1F]">
                 Join Restaurant Counter

@@ -41,6 +41,10 @@ export const restaurants = pgTable(
     logoKey: text('logo_key'),
     logoUrl: text('logo_url'),
     gstin: text('gstin'),
+    fssaiNumber: text('fssai_number'),
+    showPhoneOnReceipt: boolean('show_phone_on_receipt').default(true).notNull(),
+    showGstinOnReceipt: boolean('show_gstin_on_receipt').default(true).notNull(),
+    showFssaiOnReceipt: boolean('show_fssai_on_receipt').default(true).notNull(),
     currency: text('currency').default('INR').notNull(),
     timezone: text('timezone').default('Asia/Kolkata').notNull(),
     taxMode: text('tax_mode').default('EXCLUSIVE').notNull(), // NONE | EXCLUSIVE | INCLUSIVE
