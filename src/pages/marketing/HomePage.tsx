@@ -10,7 +10,6 @@ import {
   Printer,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Store,
   Users,
   Zap,
@@ -152,14 +151,9 @@ export function HomePage() {
       <section aria-labelledby="hero-heading" className="pt-12 pb-16 sm:pt-20 sm:pb-24">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-3xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-black/8 bg-white px-3.5 py-1.5 text-xs font-medium text-[#1D1D1F] shadow-xs">
-              <Sparkles className="h-3.5 w-3.5 text-[#0071E3]" aria-hidden="true" />
-              <span>KANAK POS · Simple restaurant billing. Faster service. Less complexity.</span>
-            </div>
-
             <h1
               id="hero-heading"
-              className="mt-6 text-4xl font-semibold tracking-tight text-[#1D1D1F] sm:text-5xl lg:text-[3.35rem] lg:leading-[1.08]"
+              className="text-4xl font-semibold tracking-tight text-[#1D1D1F] sm:text-5xl lg:text-[3.35rem] lg:leading-[1.08]"
             >
               Simple Restaurant Billing Software for Indian Restaurants
             </h1>

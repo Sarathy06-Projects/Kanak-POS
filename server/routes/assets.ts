@@ -28,6 +28,8 @@ assetPublicRoutes.get('/assets/logo/:tenantId/:filename', async (c) => {
     headers: {
       'Content-Type': file.contentType,
       'Cache-Control': 'public, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'",
     },
   });
 });

@@ -15,10 +15,41 @@ export const authClient = createAuthClient(neonAuthUrl, {
 });
 
 let fallbackToken: string | null = null;
+let cachedJwt: { token: string; expMs: number } | null = null;
+let inFlightTokenPromise: Promise<string | null> | null = null;
+
+function decodeJwtExpMs(jwt: string): number {
+  try {
+    const payloadB64 = jwt.split('.')[1];
+    if (!payloadB64) return Date.now() + 5 * 60 * 1000;
+    const normalized = payloadB64.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(normalized)) as { exp?: number };
+    if (typeof json.exp === 'number' && Number.isFinite(json.exp)) {
+      return json.exp * 1000;
+    }
+  } catch {
+    // fallback if payload is non-standard
+  }
+  return Date.now() + 5 * 60 * 1000;
+}
+
+function storeJwtInMemory(jwt: string) {
+  fallbackToken = jwt;
+  cachedJwt = {
+    token: jwt,
+    expMs: decodeJwtExpMs(jwt),
+  };
+}
 
 export function setFallbackSessionToken(token: string | null) {
-  if (token === null || token.split('.').length === 3) {
-    fallbackToken = token;
+  if (token === null) {
+    fallbackToken = null;
+    cachedJwt = null;
+    inFlightTokenPromise = null;
+    return;
+  }
+  if (token.split('.').length === 3) {
+    storeJwtInMemory(token);
   }
 }
 
@@ -139,8 +170,25 @@ export function formatOtpErrorMessage(err: unknown, fallback = 'Verification fai
   return message || fallback;
 }
 
-export async function getActiveSessionToken(forceRefresh = false): Promise<string | null> {
+async function fetchFreshJwt(forceRefresh: boolean): Promise<string | null> {
   try {
+    const tokenApi = (
+      authClient as unknown as {
+        token?: () => Promise<{ data?: { token?: string } }>;
+      }
+    ).token;
+
+    // On forced post-login / OTP refresh, try direct JWT token endpoint first using the
+    // just-set session cookie to save an extra round trip to US-East Neon Auth.
+    if (forceRefresh && tokenApi) {
+      const jwtRes = await tokenApi().catch(() => null);
+      const jwt = jwtRes?.data?.token;
+      if (jwt && jwt.split('.').length === 3) {
+        storeJwtInMemory(jwt);
+        return jwt;
+      }
+    }
+
     const res = forceRefresh
       ? await authClient.getSession({
           fetchOptions: { headers: { 'X-Force-Fetch': '1' } },
@@ -148,31 +196,44 @@ export async function getActiveSessionToken(forceRefresh = false): Promise<strin
       : await authClient.getSession();
     const session = res?.data?.session;
     if (!session) {
-      fallbackToken = null;
+      setFallbackSessionToken(null);
       return null;
     }
 
     const token = session.token;
     if (token && token.split('.').length === 3) {
-      fallbackToken = token;
+      storeJwtInMemory(token);
       return token;
     }
 
-    const tokenApi = (
-      authClient as unknown as {
-        token?: () => Promise<{ data?: { token?: string } }>;
-      }
-    ).token;
     if (tokenApi) {
       const jwtRes = await tokenApi();
       const jwt = jwtRes?.data?.token;
       if (jwt && jwt.split('.').length === 3) {
-        fallbackToken = jwt;
+        storeJwtInMemory(jwt);
         return jwt;
       }
     }
   } catch {
-    // Fall back to cached in-memory JWT if available
+    // Fall back to cached in-memory JWT if still valid
   }
   return fallbackToken;
+}
+
+export async function getActiveSessionToken(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedJwt && cachedJwt.expMs > Date.now() + 30_000) {
+    return cachedJwt.token;
+  }
+
+  if (!forceRefresh && inFlightTokenPromise) {
+    return inFlightTokenPromise;
+  }
+
+  const promise = fetchFreshJwt(forceRefresh).finally(() => {
+    if (inFlightTokenPromise === promise) {
+      inFlightTokenPromise = null;
+    }
+  });
+  inFlightTokenPromise = promise;
+  return promise;
 }

@@ -39,7 +39,10 @@ function getJwksVerifier() {
   if (!cachedJwks || !cachedAuthOrigin) {
     const cleanBase = baseUrl.replace(/\/+$/, '');
     const jwksUrl = process.env.NEON_AUTH_JWKS_URL || `${cleanBase}/.well-known/jwks.json`;
-    cachedJwks = createRemoteJWKSet(new URL(jwksUrl));
+    cachedJwks = createRemoteJWKSet(new URL(jwksUrl), {
+      cacheMaxAge: 60 * 60 * 1000,
+      cooldownDuration: 30 * 1000,
+    });
     cachedAuthOrigin = new URL(cleanBase).origin;
   }
   return { jwks: cachedJwks, origin: cachedAuthOrigin };

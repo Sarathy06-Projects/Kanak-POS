@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { type AppEnv, authMiddleware } from './lib/auth.js';
+import { rateLimitMiddleware } from './lib/rate-limit.js';
+import { isTrustedOrigin } from './lib/security.js';
 import { assetProtectedRoutes, assetPublicRoutes } from './routes/assets.js';
 import { billRoutes } from './routes/bills.js';
 import { menuRoutes } from './routes/menu.js';
@@ -14,11 +16,51 @@ export function createApp() {
   const app = new Hono<AppEnv>().basePath('/api');
 
   app.use(
+    '/public/*',
+    cors({
+      origin: '*',
+      allowMethods: ['GET', 'OPTIONS'],
+      allowHeaders: ['Content-Type'],
+    })
+  );
+
+  app.use(
     '/*',
     cors({
-      origin: (origin) => origin || '*',
+      origin: (origin, c) => {
+        if (!origin) return null;
+        return isTrustedOrigin(origin, c.req.url) ? origin : null;
+      },
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Content-Type', 'Authorization', 'X-Tenant-Id'],
+      credentials: true,
+    })
+  );
+
+  app.use(
+    '/public/receipts/*',
+    rateLimitMiddleware({
+      namespace: 'public-receipt',
+      maxRequests: 60,
+      windowMs: 60_000,
+    })
+  );
+
+  app.use(
+    '/restaurants/join',
+    rateLimitMiddleware({
+      namespace: 'join-restaurant',
+      maxRequests: 10,
+      windowMs: 15 * 60_000,
+    })
+  );
+
+  app.use(
+    '/create-order',
+    rateLimitMiddleware({
+      namespace: 'razorpay-create-order',
+      maxRequests: 15,
+      windowMs: 5 * 60_000,
     })
   );
 

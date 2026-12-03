@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { withTenantTx, type TenantContext } from '../db/rls.js';
 import { auditLogs, tenantSubscriptions } from '../db/schema.js';
 import { computeSubscriptionQuote, type BillingPeriod, type PlanCode } from './pricing.js';
@@ -77,7 +77,11 @@ export async function activateTenantSubscription(
   ctx: TenantContext,
   input: ActivateSubscriptionInput
 ): Promise<ActivateSubscriptionOutcome> {
-  const { planCode, billingPeriod, idempotencyKey, paymentMetadata } = input;
+  const { planCode, billingPeriod, paymentMetadata } = input;
+  // Canonical idempotency key for Razorpay payments prevents client-controlled replay.
+  const idempotencyKey = paymentMetadata
+    ? `rzp_${paymentMetadata.razorpayPaymentId}`
+    : input.idempotencyKey;
   const quote = computeSubscriptionQuote(planCode, billingPeriod);
 
   return withTenantTx(ctx, async (tx) => {
@@ -92,11 +96,44 @@ export async function activateTenantSubscription(
       );
 
     if (existingByKey) {
+      if (
+        existingByKey.planCode !== planCode ||
+        existingByKey.billingPeriod !== billingPeriod
+      ) {
+        return {
+          error: 'This payment was already applied to a different subscription plan.',
+          status: 409 as const,
+        };
+      }
       return {
         subscription: existingByKey,
         idempotentReplay: true,
         status: 200 as const,
       };
+    }
+
+    if (paymentMetadata) {
+      const [priorOrderAudit] = await tx
+        .select({ id: auditLogs.id })
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.restaurantId, ctx.tenantId),
+            eq(auditLogs.entityType, 'SUBSCRIPTION'),
+            or(
+              sql`${auditLogs.metadata}->'payment'->>'razorpayOrderId' = ${paymentMetadata.razorpayOrderId}`,
+              sql`${auditLogs.metadata}->'payment'->>'razorpayPaymentId' = ${paymentMetadata.razorpayPaymentId}`
+            )
+          )
+        )
+        .limit(1);
+
+      if (priorOrderAudit) {
+        return {
+          error: 'This Razorpay order or payment has already been consumed.',
+          status: 409 as const,
+        };
+      }
     }
 
     const [active] = await tx

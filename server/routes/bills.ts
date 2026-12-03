@@ -4,6 +4,7 @@ import { withTenantTx } from '../db/rls.js';
 import { auditLogs, billItems, bills, menuItems, printJobs, restaurants, whatsappMessages } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { computeBillTotals, type DiscountInput, type TaxMode } from '../lib/billing-math.js';
+import { sanitizeRestaurantForRole } from '../lib/security.js';
 import { billMutationSchema, cancelBillSchema, parseUuidParam } from '../lib/validators.js';
 
 export const billRoutes = new Hono<AppEnv>();
@@ -59,7 +60,7 @@ billRoutes.get('/dashboard', requireTenant, async (c) => {
       draftCount: Number(stats.draft_count || 0),
       recentBills,
       lastPrintJob: lastPrintJob ?? null,
-      restaurant,
+      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
     };
   });
 
@@ -207,7 +208,13 @@ billRoutes.get('/bills/:id', requireTenant, async (c) => {
       )
       .orderBy(desc(whatsappMessages.createdAt));
 
-    return { bill, items, printJobs: jobs, whatsappMessages: waMsgs, restaurant };
+    return {
+      bill,
+      items,
+      printJobs: jobs,
+      whatsappMessages: waMsgs,
+      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
+    };
   });
 
   if (!data) {
@@ -503,7 +510,7 @@ billRoutes.post('/bills', requireTenant, async (c) => {
     {
       bill: outcome.bill,
       items: outcome.items,
-      restaurant: outcome.restaurant,
+      restaurant: sanitizeRestaurantForRole(outcome.restaurant, ctx.role),
       idempotentReplay: outcome.idempotentReplay,
     },
     outcome.status

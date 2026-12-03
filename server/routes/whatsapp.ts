@@ -19,6 +19,7 @@ import {
 } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { KANAK_PLANS, type PlanCode } from '../lib/pricing.js';
+import { isTrustedOrigin } from '../lib/security.js';
 import {
   parseUuidParam,
   sendWhatsappReceiptSchema,
@@ -67,9 +68,12 @@ function getBillingPeriodKey(timezone = 'Asia/Kolkata'): string {
 }
 
 function resolvePublicBaseUrl(requestUrl: string, originHeader?: string): string {
-  const envUrl = process.env.WHATSAPP_PUBLIC_APP_URL?.trim();
+  const envUrl =
+    process.env.WHATSAPP_PUBLIC_APP_URL?.trim() ||
+    process.env.SITE_URL?.trim() ||
+    process.env.VITE_SITE_URL?.trim();
   if (envUrl) return envUrl.replace(/\/+$/, '');
-  if (originHeader && /^https?:\/\//i.test(originHeader)) {
+  if (originHeader && isTrustedOrigin(originHeader, requestUrl)) {
     return originHeader.replace(/\/+$/, '');
   }
   const u = new URL(requestUrl);
@@ -669,8 +673,14 @@ whatsappProtectedRoutes.post('/whatsapp/callback', requireOwner, async (c) => {
     }
   } else {
     // Controlled local/dev sandbox verification path when Meta Tech Provider app keys aren't active
-    if (process.env.NODE_ENV === 'production' && metaAppId && metaAppSecret) {
-      return c.json({ error: 'Sandbox connection mode is disabled in live Meta mode' }, 403);
+    if (
+      process.env.VERCEL_ENV === 'production' ||
+      process.env.NODE_ENV === 'production'
+    ) {
+      return c.json(
+        { error: 'WhatsApp sandbox connection mode is disabled in production' },
+        403
+      );
     }
     if (input.displayNumber) {
       const normalized = normalizePhoneToE164(input.displayNumber);

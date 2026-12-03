@@ -14,6 +14,7 @@ import {
 } from '../lib/auth';
 import { setStoredTenantId } from '../lib/api';
 import { trackEvent } from '../lib/analytics';
+import { getSafeNextPath } from '../lib/safe-redirect';
 import { AppleSegmented } from '../components/AppleControls';
 import { KanakLogo } from '../components/KanakLogo';
 
@@ -25,7 +26,7 @@ export function AuthPage() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next');
+  const nextPath = getSafeNextPath(searchParams.get('next'));
   const requestedMode: AuthMode = searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
 
   const [step, setStep] = useState<AuthStep>('auth');
@@ -42,6 +43,17 @@ export function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -113,7 +125,7 @@ export function AuthPage() {
         trackEvent('sign_up', { method: 'email' });
         await refreshMe(true);
         showToast('Account created. Welcome to KANAK POS.', 'success');
-        if (nextPath && nextPath.startsWith('/')) {
+        if (nextPath) {
           navigate(nextPath, { replace: true });
         }
         return;
@@ -205,7 +217,7 @@ export function AuthPage() {
       if (token) {
         await refreshMe(true);
         showToast('Email verified. Welcome to Kanak POS!', 'success');
-        if (nextPath && nextPath.startsWith('/')) {
+        if (nextPath) {
           navigate(nextPath, { replace: true });
         }
         return;
@@ -248,18 +260,20 @@ export function AuthPage() {
 
   return (
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#F5F5F7] lg:grid-cols-2">
-      {/* Left Half: Full-Bleed Muted Video (desktop only; hidden on mobile and tablet) */}
+      {/* Left Half: Full-Bleed Muted Video (desktop only; avoids downloading 4 MB video on mobile/tablet) */}
       <div className="relative hidden overflow-hidden bg-[#1D1D1F] lg:block lg:min-h-screen">
-        <video
-          src="/videos/kanak-auth.mp4"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-          aria-label="Kanak POS billing and thermal receipt preview"
-          className="absolute inset-0 h-full w-full object-cover"
-        />
+        {isDesktop && (
+          <video
+            src="/videos/kanak-auth.mp4"
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            aria-label="KANAK POS billing and thermal receipt preview"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
       </div>
 
       {/* Right Half: Sign In / Create Account / Email Verification */}

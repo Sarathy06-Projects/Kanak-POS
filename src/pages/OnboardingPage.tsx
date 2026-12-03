@@ -4,6 +4,7 @@ import { Store, KeyRound, LogOut, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api, setStoredTenantId } from '../lib/api';
+import { getSafeNextPath } from '../lib/safe-redirect';
 import type { TaxMode } from '../lib/types';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
 import { KanakLogo } from '../components/KanakLogo';
@@ -13,7 +14,7 @@ export function OnboardingPage() {
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next');
+  const nextPath = getSafeNextPath(searchParams.get('next'));
   const [tab, setTab] = useState<'owner' | 'cashier'>('owner');
   const [submitting, setSubmitting] = useState(false);
 
@@ -55,7 +56,7 @@ export function OnboardingPage() {
       setStoredTenantId(res.restaurant.id);
       await refreshMe();
       showToast(`"${res.restaurant.name}" is ready for billing!`, 'success');
-      if (nextPath && nextPath.startsWith('/')) {
+      if (nextPath) {
         navigate(nextPath, { replace: true });
       }
     } catch (err) {

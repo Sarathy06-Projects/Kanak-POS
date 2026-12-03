@@ -7,6 +7,7 @@ import {
   RazorpayAuthError,
   verifyRazorpayPaymentSignature,
 } from '../server/lib/razorpay';
+import { validateVerifiedRazorpayOrderAndPayment } from '../server/lib/security';
 import { createRazorpayOrderSchema, verifyRazorpayPaymentSchema } from '../server/lib/validators';
 
 describe('Razorpay payment helpers & validation', () => {
@@ -69,20 +70,116 @@ describe('Razorpay payment helpers & validation', () => {
     ).toBe(false);
   });
 
-  it('enforces minimum order amount of 100 paise and required verify fields', () => {
+  it('requires planCode, billingPeriod, and verify fields on payment schemas', () => {
     expect(
-      createRazorpayOrderSchema.safeParse({ amount: 99, currency: 'INR', receipt: 'rcpt_1' }).success
+      createRazorpayOrderSchema.safeParse({
+        amount: 99,
+        currency: 'INR',
+        planCode: 'BASIC',
+        billingPeriod: 'MONTHLY',
+      }).success
     ).toBe(false);
+    // Rejects arbitrary Rs 1 order without plan binding
     expect(
       createRazorpayOrderSchema.safeParse({ amount: 100, currency: 'INR', receipt: 'rcpt_1' })
         .success
+    ).toBe(false);
+    expect(
+      createRazorpayOrderSchema.safeParse({
+        currency: 'INR',
+        planCode: 'BASIC',
+        billingPeriod: 'MONTHLY',
+      }).success
     ).toBe(true);
     expect(
       verifyRazorpayPaymentSchema.safeParse({
         razorpay_order_id: 'order_1',
         razorpay_payment_id: 'pay_1',
+        razorpay_signature: 'sig_1',
       }).success
     ).toBe(false);
+    expect(
+      verifyRazorpayPaymentSchema.safeParse({
+        razorpay_order_id: 'order_1',
+        razorpay_payment_id: 'pay_1',
+        razorpay_signature: 'sig_1',
+        planCode: 'GROWTH',
+        billingPeriod: 'YEARLY',
+      }).success
+    ).toBe(true);
+  });
+
+  it('validates authoritative Razorpay order tenant, plan, amount, and capture status', () => {
+    const validOrder = {
+      id: 'order_ABC',
+      amount: 706820,
+      currency: 'INR',
+      notes: {
+        restaurantId: 'tenant-A',
+        planCode: 'GROWTH',
+        billingPeriod: 'YEARLY',
+      },
+    };
+    const validPayment = {
+      id: 'pay_XYZ',
+      order_id: 'order_ABC',
+      amount: 706820,
+      currency: 'INR',
+      status: 'captured',
+      captured: true,
+    };
+
+    expect(
+      validateVerifiedRazorpayOrderAndPayment({
+        order: validOrder,
+        payment: validPayment,
+        expectedOrderId: 'order_ABC',
+        expectedPaymentId: 'pay_XYZ',
+        expectedTenantId: 'tenant-A',
+        expectedPlanCode: 'GROWTH',
+        expectedBillingPeriod: 'YEARLY',
+        expectedAmountPaise: 706820,
+      })
+    ).toEqual({ ok: true });
+
+    // Cross-tenant replay blocked (403)
+    const crossTenant = validateVerifiedRazorpayOrderAndPayment({
+      order: validOrder,
+      payment: validPayment,
+      expectedOrderId: 'order_ABC',
+      expectedPaymentId: 'pay_XYZ',
+      expectedTenantId: 'tenant-B',
+      expectedPlanCode: 'GROWTH',
+      expectedBillingPeriod: 'YEARLY',
+      expectedAmountPaise: 706820,
+    });
+    expect(crossTenant).toMatchObject({ ok: false, status: 403 });
+
+    // ₹1 order / underpayment substitution blocked (400)
+    const underpaid = validateVerifiedRazorpayOrderAndPayment({
+      order: { ...validOrder, amount: 100 },
+      payment: { ...validPayment, amount: 100 },
+      expectedOrderId: 'order_ABC',
+      expectedPaymentId: 'pay_XYZ',
+      expectedTenantId: 'tenant-A',
+      expectedPlanCode: 'GROWTH',
+      expectedBillingPeriod: 'YEARLY',
+      expectedAmountPaise: 706820,
+    });
+    expect(underpaid).toMatchObject({ ok: false, status: 400 });
+
+    // Uncaptured / failed payment blocked (402)
+    const uncaptured = validateVerifiedRazorpayOrderAndPayment({
+      order: validOrder,
+      payment: { ...validPayment, status: 'failed', captured: false },
+      expectedOrderId: 'order_ABC',
+      expectedPaymentId: 'pay_XYZ',
+      expectedTenantId: 'tenant-A',
+      expectedPlanCode: 'GROWTH',
+      expectedBillingPeriod: 'YEARLY',
+      expectedAmountPaise: 706820,
+    });
+    expect(uncaptured).toMatchObject({ ok: false, status: 402 });
   });
 
   it('maps missing credentials and Razorpay 401/500 errors to appropriate status codes', () => {

@@ -21,7 +21,7 @@ function getAdminPool(): Pool {
     globalForDb.__adminPool = new Pool({
       connectionString: getAdminConnectionString(),
       max: 5,
-      idleTimeoutMillis: 15_000,
+      idleTimeoutMillis: 60_000,
     });
     globalForDb.__adminPool.on('error', (err: Error) => {
       console.warn('Neon admin pool idle error (will reconnect on next query):', err?.message || err);
@@ -37,7 +37,7 @@ function getAppPool(): Pool {
       globalForDb.__appPool = new Pool({
         connectionString: authUrl,
         max: 10,
-        idleTimeoutMillis: 15_000,
+        idleTimeoutMillis: 60_000,
       });
       globalForDb.__appPool.on('error', (err: Error) => {
         console.warn('Neon app pool idle error (will reconnect on next query):', err?.message || err);

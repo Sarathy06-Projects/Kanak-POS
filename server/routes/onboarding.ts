@@ -5,7 +5,9 @@ import { getAdminDb } from '../db/client.js';
 import { withTenantTx } from '../db/rls.js';
 import { auditLogs, categories, menuItems, restaurants, tenantMemberships } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
+import { sanitizeRestaurantForRole } from '../lib/security.js';
 import {
+  cashierCodeActionSchema,
   createRestaurantSchema,
   joinRestaurantSchema,
   parseUuidParam,
@@ -82,7 +84,7 @@ onboardingRoutes.get('/me', async (c) => {
     memberships,
     activeTenantId: tenantCtx?.tenantId ?? null,
     activeRole: tenantCtx?.role ?? null,
-    restaurant,
+    restaurant: sanitizeRestaurantForRole(restaurant, tenantCtx?.role),
   });
 });
 
@@ -244,7 +246,13 @@ onboardingRoutes.post('/restaurants/join', async (c) => {
     return c.json({ error: result.error }, result.status);
   }
 
-  return c.json({ restaurant: result.restaurant, membership: result.membership }, result.status);
+  return c.json(
+    {
+      restaurant: sanitizeRestaurantForRole(result.restaurant, result.membership.role),
+      membership: result.membership,
+    },
+    result.status
+  );
 });
 
 onboardingRoutes.get('/restaurant/profile', requireTenant, async (c) => {
@@ -258,7 +266,11 @@ onboardingRoutes.get('/restaurant/profile', requireTenant, async (c) => {
       .select()
       .from(tenantMemberships)
       .where(eq(tenantMemberships.restaurantId, ctx.tenantId));
-    return { restaurant, members, role: ctx.role };
+    return {
+      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
+      members,
+      role: ctx.role,
+    };
   });
 
   return c.json(data);
@@ -329,10 +341,12 @@ onboardingRoutes.put('/restaurant/profile', requireOwner, async (c) => {
 
 onboardingRoutes.post('/restaurant/cashier-code', requireOwner, async (c) => {
   const ctx = c.get('tenantCtx')!;
-  const body = (await c.req.json().catch(() => ({}))) as {
-    enabled?: boolean;
-    regenerate?: boolean;
-  };
+  const rawBody = await c.req.json().catch(() => ({}));
+  const parsed = cashierCodeActionSchema.safeParse(rawBody ?? {});
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Invalid cashier code payload' }, 400);
+  }
+  const body = parsed.data;
 
   const updated = await withTenantTx(ctx, async (tx) => {
     const [current] = await tx

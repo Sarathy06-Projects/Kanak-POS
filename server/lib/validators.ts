@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { parseDecimalToPaise, parsePercentToBps } from './billing-math.js';
+import { isSafeAssetOrHttpsUrl } from './security.js';
 
 const gstinRegex = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
@@ -47,7 +48,15 @@ export const updateRestaurantSchema = z.object({
   name: z.string().trim().min(1, 'Restaurant name is required').max(120),
   address: z.string().trim().max(300).optional().default(''),
   phone: z.string().trim().max(30).optional().default(''),
-  logoUrl: z.string().trim().max(500).optional().nullable(),
+  logoUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(isSafeAssetOrHttpsUrl, {
+      message: 'Logo URL must be a valid https:// URL or uploaded Kanak logo path',
+    })
+    .optional()
+    .nullable(),
   gstin: z
     .string()
     .trim()
@@ -124,7 +133,15 @@ export const menuItemInputSchema = z.object({
     }),
   isAvailable: z.boolean().optional().default(true),
   description: z.string().trim().max(300).optional().default(''),
-  imageUrl: z.string().trim().max(500).optional().default(''),
+  imageUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(isSafeAssetOrHttpsUrl, {
+      message: 'Image URL must be a valid https:// URL or uploaded Kanak asset path',
+    })
+    .optional()
+    .default(''),
 });
 
 export const billMutationSchema = z.object({
@@ -205,6 +222,20 @@ export function parseUuidParam(raw: string | undefined): string | null {
   return raw;
 }
 
+export const updatePrintJobStatusSchema = z.object({
+  status: z.enum(['SENT', 'PRINTED', 'FAILED']),
+  errorDetails: z.string().trim().max(400).optional().nullable(),
+});
+
+export const cashierCodeActionSchema = z.object({
+  enabled: z.boolean().optional(),
+  regenerate: z.boolean().optional(),
+});
+
+export const menuItemAvailabilitySchema = z.object({
+  isAvailable: z.boolean(),
+});
+
 export const subscriptionCheckoutSchema = z.object({
   planCode: z.enum(['BASIC', 'GROWTH']),
   billingPeriod: z.enum(['MONTHLY', 'YEARLY']),
@@ -212,11 +243,15 @@ export const subscriptionCheckoutSchema = z.object({
 });
 
 export const createRazorpayOrderSchema = z.object({
-  amount: z.number().int('Order amount must be an integer in paise').min(100, 'Minimum order amount is 100 paise'),
+  amount: z
+    .number()
+    .int('Order amount must be an integer in paise')
+    .min(100, 'Minimum order amount is 100 paise')
+    .optional(),
   currency: z.string().trim().min(3).max(5).optional().default('INR'),
   receipt: z.string().trim().max(40).optional(),
-  planCode: z.enum(['BASIC', 'GROWTH']).optional(),
-  billingPeriod: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  planCode: z.enum(['BASIC', 'GROWTH']),
+  billingPeriod: z.enum(['MONTHLY', 'YEARLY']),
   idempotencyKey: z.string().trim().min(8).max(120).optional(),
 });
 
@@ -224,8 +259,8 @@ export const verifyRazorpayPaymentSchema = z.object({
   razorpay_order_id: z.string().trim().min(1, 'razorpay_order_id is required'),
   razorpay_payment_id: z.string().trim().min(1, 'razorpay_payment_id is required'),
   razorpay_signature: z.string().trim().min(1, 'razorpay_signature is required'),
-  planCode: z.enum(['BASIC', 'GROWTH']).optional(),
-  billingPeriod: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  planCode: z.enum(['BASIC', 'GROWTH']),
+  billingPeriod: z.enum(['MONTHLY', 'YEARLY']),
   idempotencyKey: z.string().trim().min(8).max(120).optional(),
 });
 

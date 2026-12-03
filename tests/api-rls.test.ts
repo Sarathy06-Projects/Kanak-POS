@@ -518,10 +518,10 @@ describe('RestaurantOS Multi-Tenant API + Neon RLS + Billing Integration', () =>
     expect(ownerCancel.data.bill.cancellationReason).toBe('Customer cancelled order');
   });
 
-  it('prevents duplicate subscriptions, computes 18% GST on server, and enforces Owner-only plan changes', async () => {
+  it('blocks direct unpaid subscription activation and enforces Owner-only payment order creation', async () => {
     const subKey = crypto.randomUUID();
 
-    // Cashier cannot subscribe
+    // Cashier cannot access subscription mutation or order creation
     const cashierSub = await apiReq('/subscriptions', cashierA.token, {
       method: 'POST',
       tenantId: tenantAId,
@@ -529,52 +529,13 @@ describe('RestaurantOS Multi-Tenant API + Neon RLS + Billing Integration', () =>
     });
     expect(cashierSub.status).toBe(403);
 
-    // Owner subscribes to Kanak Basic (Monthly): ₹399 + 18% GST = ₹470.82
-    const sub1 = await apiReq('/subscriptions', ownerA.token, {
+    // Owner cannot bypass Razorpay checkout via legacy POST /api/subscriptions (410 Gone)
+    const unpaidBypass = await apiReq('/subscriptions', ownerA.token, {
       method: 'POST',
       tenantId: tenantAId,
       body: { planCode: 'BASIC', billingPeriod: 'MONTHLY', idempotencyKey: subKey },
     });
-    expect(sub1.status).toBe(201);
-    expect(sub1.data.subscription.basePricePaise).toBe(39900);
-    expect(sub1.data.subscription.gstPaise).toBe(7182);
-    expect(sub1.data.subscription.totalPayablePaise).toBe(47082);
-
-    // Same idempotencyKey replays without creating duplicate
-    const replay = await apiReq('/subscriptions', ownerA.token, {
-      method: 'POST',
-      tenantId: tenantAId,
-      body: { planCode: 'BASIC', billingPeriod: 'MONTHLY', idempotencyKey: subKey },
-    });
-    expect(replay.status).toBe(200);
-    expect(replay.data.idempotentReplay).toBe(true);
-
-    // Distinct idempotencyKey for exact same active plan+period must be blocked (409)
-    const dupSamePlan = await apiReq('/subscriptions', ownerA.token, {
-      method: 'POST',
-      tenantId: tenantAId,
-      body: {
-        planCode: 'BASIC',
-        billingPeriod: 'MONTHLY',
-        idempotencyKey: crypto.randomUUID(),
-      },
-    });
-    expect(dupSamePlan.status).toBe(409);
-
-    // Upgrading to Kanak Growth (Yearly): ₹5,990 + 18% GST = ₹7,068.20
-    const upgrade = await apiReq('/subscriptions', ownerA.token, {
-      method: 'POST',
-      tenantId: tenantAId,
-      body: {
-        planCode: 'GROWTH',
-        billingPeriod: 'YEARLY',
-        idempotencyKey: crypto.randomUUID(),
-      },
-    });
-    expect(upgrade.status).toBe(201);
-    expect(upgrade.data.subscription.basePricePaise).toBe(599000);
-    expect(upgrade.data.subscription.gstPaise).toBe(107820);
-    expect(upgrade.data.subscription.totalPayablePaise).toBe(706820);
+    expect(unpaidBypass.status).toBe(410);
 
     // Tenant B still has zero subscriptions (RLS isolation)
     const tenantBSub = await apiReq('/subscriptions/current', ownerB.token, {

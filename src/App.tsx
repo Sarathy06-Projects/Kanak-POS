@@ -1,41 +1,196 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { Layout } from './components/Layout';
 import { SiteLayout } from './components/marketing/SiteLayout';
-import { AuthPage } from './pages/AuthPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { BillingPage } from './pages/BillingPage';
-import { MenuPage } from './pages/MenuPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { PrinterSettingsPage } from './pages/PrinterSettingsPage';
-import { RestaurantSettingsPage } from './pages/RestaurantSettingsPage';
-import { PricingPage } from './pages/PricingPage';
-import { WhatsappSettingsPage } from './pages/WhatsappSettingsPage';
-import { PublicReceiptPage } from './pages/PublicReceiptPage';
 import { HomePage } from './pages/marketing/HomePage';
-import { FeaturesPage } from './pages/marketing/FeaturesPage';
-import { WhatsappPage } from './pages/marketing/WhatsappPage';
-import { SecurityPage } from './pages/marketing/SecurityPage';
-import { PrivacyPage, TermsPage } from './pages/marketing/LegalPages';
-import {
-  CafeBillingLandingPage,
-  IndiaBillingLandingPage,
-  MenuManagementLandingPage,
-  PrinterBillingLandingPage,
-  RestaurantPosLandingPage,
-  SmallRestaurantLandingPage,
-} from './pages/marketing/SeoLandingPages';
-import { AboutPage } from './pages/marketing/AboutPage';
-import { ContactPage } from './pages/marketing/ContactPage';
-import { BlogIndexPage, BlogPostPage } from './pages/marketing/BlogPages';
-import { NotFoundPage } from './pages/marketing/NotFoundPage';
 import { trackPageView } from './lib/analytics';
+import { getSafeNextPath } from './lib/safe-redirect';
 import { getSeoForPath, SITE_URL } from './lib/seo';
 
+const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const BillingPage = lazy(() =>
+  import('./pages/BillingPage').then((m) => ({ default: m.BillingPage }))
+);
+const MenuPage = lazy(() => import('./pages/MenuPage').then((m) => ({ default: m.MenuPage })));
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const PrinterSettingsPage = lazy(() =>
+  import('./pages/PrinterSettingsPage').then((m) => ({ default: m.PrinterSettingsPage }))
+);
+const RestaurantSettingsPage = lazy(() =>
+  import('./pages/RestaurantSettingsPage').then((m) => ({ default: m.RestaurantSettingsPage }))
+);
+const PricingPage = lazy(() =>
+  import('./pages/PricingPage').then((m) => ({ default: m.PricingPage }))
+);
+const WhatsappSettingsPage = lazy(() =>
+  import('./pages/WhatsappSettingsPage').then((m) => ({ default: m.WhatsappSettingsPage }))
+);
+const PublicReceiptPage = lazy(() =>
+  import('./pages/PublicReceiptPage').then((m) => ({ default: m.PublicReceiptPage }))
+);
+
+const FeaturesPage = lazy(() =>
+  import('./pages/marketing/FeaturesPage').then((m) => ({ default: m.FeaturesPage }))
+);
+const WhatsappPage = lazy(() =>
+  import('./pages/marketing/WhatsappPage').then((m) => ({ default: m.WhatsappPage }))
+);
+const SecurityPage = lazy(() =>
+  import('./pages/marketing/SecurityPage').then((m) => ({ default: m.SecurityPage }))
+);
+const PrivacyPage = lazy(() =>
+  import('./pages/marketing/LegalPages').then((m) => ({ default: m.PrivacyPage }))
+);
+const TermsPage = lazy(() =>
+  import('./pages/marketing/LegalPages').then((m) => ({ default: m.TermsPage }))
+);
+const IndiaBillingLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.IndiaBillingLandingPage,
+  }))
+);
+const RestaurantPosLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.RestaurantPosLandingPage,
+  }))
+);
+const CafeBillingLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.CafeBillingLandingPage,
+  }))
+);
+const SmallRestaurantLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.SmallRestaurantLandingPage,
+  }))
+);
+const PrinterBillingLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.PrinterBillingLandingPage,
+  }))
+);
+const MenuManagementLandingPage = lazy(() =>
+  import('./pages/marketing/SeoLandingPages').then((m) => ({
+    default: m.MenuManagementLandingPage,
+  }))
+);
+const AboutPage = lazy(() =>
+  import('./pages/marketing/AboutPage').then((m) => ({ default: m.AboutPage }))
+);
+const ContactPage = lazy(() =>
+  import('./pages/marketing/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
+const BlogIndexPage = lazy(() =>
+  import('./pages/marketing/BlogPages').then((m) => ({ default: m.BlogIndexPage }))
+);
+const BlogPostPage = lazy(() =>
+  import('./pages/marketing/BlogPages').then((m) => ({ default: m.BlogPostPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/marketing/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+
 const DEFAULT_APP_TITLE = 'KANAK POS — Simple Restaurant Billing Software';
+
+function PageLoadingFallback({ label = 'Loading...' }: { label?: string }) {
+  return (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 bg-[#F5F5F7]">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-black/15 border-t-[#0071E3]" />
+      <span className="text-[13px] font-medium text-[#6E6E73]">{label}</span>
+    </div>
+  );
+}
+
+function WorkspaceAuthGate({ children }: { children: ReactNode }) {
+  const { loading, user, restaurant } = useAuth();
+  const [searchParams] = useSearchParams();
+  const safeNext = getSafeNextPath(searchParams.get('next'));
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F5F5F7]">
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-black/15 border-t-[#0071E3]" />
+        <span className="text-[13px] font-medium text-[#6E6E73]">Loading KANAK POS...</span>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/auth" replace />;
+  }
+
+  if (!restaurant) {
+    return <Navigate to={safeNext ? `/onboarding?next=${encodeURIComponent(safeNext)}` : '/onboarding'} replace />;
+  }
+
+  return <>{children}</>;
+}
+
+function OnboardingGate() {
+  const { loading, user, restaurant } = useAuth();
+  const [searchParams] = useSearchParams();
+  const safeNext = getSafeNextPath(searchParams.get('next'));
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F5F5F7]">
+        <div className="h-7 w-7 animate-spin rounded-full border-2 border-black/15 border-t-[#0071E3]" />
+        <span className="text-[13px] font-medium text-[#6E6E73]">Loading KANAK POS...</span>
+      </div>
+    );
+  }
+
+  if (!user) return <Navigate to="/auth" replace />;
+  if (restaurant) return <Navigate to={safeNext || '/dashboard'} replace />;
+  return <OnboardingPage />;
+}
+
+function AuthRouteGate() {
+  const { loading, user, restaurant } = useAuth();
+  const [searchParams] = useSearchParams();
+  const safeNext = getSafeNextPath(searchParams.get('next'));
+
+  if (!loading && user) {
+    if (!restaurant) {
+      return (
+        <Navigate
+          to={safeNext ? `/onboarding?next=${encodeURIComponent(safeNext)}` : '/onboarding'}
+          replace
+        />
+      );
+    }
+    return <Navigate to={safeNext || '/dashboard'} replace />;
+  }
+
+  return <AuthPage />;
+}
+
+function PricingRouteGate() {
+  const { loading, user, restaurant, effectiveRole } = useAuth();
+
+  if (!loading && user && restaurant) {
+    if (effectiveRole !== 'OWNER') {
+      return <Navigate to="/billing" replace />;
+    }
+    return (
+      <Layout>
+        <PricingPage />
+      </Layout>
+    );
+  }
+
+  return <PricingPage />;
+}
 
 function upsertMetaTag(attr: 'name' | 'property', key: string, value: string) {
   let tag = document.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
@@ -118,165 +273,223 @@ function RouteSeoSync() {
   return null;
 }
 
-function renderMarketingRoutes() {
+function AppRoutes() {
+  const { effectiveRole } = useAuth();
+  const isOwner = effectiveRole === 'OWNER';
+
   return (
     <>
-      <Route
-        path="/"
-        element={
-          <SiteLayout>
-            <HomePage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/restaurant-billing-software-india"
-        element={
-          <SiteLayout>
-            <IndiaBillingLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/restaurant-pos-software"
-        element={
-          <SiteLayout>
-            <RestaurantPosLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/cafe-billing-software"
-        element={
-          <SiteLayout>
-            <CafeBillingLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/small-restaurant-billing-software"
-        element={
-          <SiteLayout>
-            <SmallRestaurantLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/restaurant-billing-software-with-printer"
-        element={
-          <SiteLayout>
-            <PrinterBillingLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/restaurant-menu-management"
-        element={
-          <SiteLayout>
-            <MenuManagementLandingPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/features"
-        element={
-          <SiteLayout>
-            <FeaturesPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/whatsapp-receipts"
-        element={
-          <SiteLayout>
-            <WhatsappPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/security"
-        element={
-          <SiteLayout>
-            <SecurityPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/about"
-        element={
-          <SiteLayout>
-            <AboutPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/contact"
-        element={
-          <SiteLayout>
-            <ContactPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/blog"
-        element={
-          <SiteLayout>
-            <BlogIndexPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/blog/:slug"
-        element={
-          <SiteLayout>
-            <BlogPostPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/privacy"
-        element={
-          <SiteLayout>
-            <PrivacyPage />
-          </SiteLayout>
-        }
-      />
-      <Route
-        path="/terms"
-        element={
-          <SiteLayout>
-            <TermsPage />
-          </SiteLayout>
-        }
-      />
-    </>
-  );
-}
-
-function AppRoutes() {
-  const { loading, user, restaurant, effectiveRole } = useAuth();
-  const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next');
-  const safeNext = nextPath && nextPath.startsWith('/') ? nextPath : null;
-
-  if (loading) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#F5F5F7]">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-black/15 border-t-[#0071E3]" />
-        <span className="text-[13px] font-medium text-[#6E6E73]">Loading KANAK POS...</span>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <>
-        <RouteSeoSync />
+      <RouteSeoSync />
+      <Suspense fallback={<PageLoadingFallback label="Loading page..." />}>
         <Routes>
-          {renderMarketingRoutes()}
+          {/* Public Marketing & SEO Pages — Render Immediately at 0ms */}
+          <Route
+            path="/"
+            element={
+              <SiteLayout>
+                <HomePage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/restaurant-billing-software-india"
+            element={
+              <SiteLayout>
+                <IndiaBillingLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/restaurant-pos-software"
+            element={
+              <SiteLayout>
+                <RestaurantPosLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/cafe-billing-software"
+            element={
+              <SiteLayout>
+                <CafeBillingLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/small-restaurant-billing-software"
+            element={
+              <SiteLayout>
+                <SmallRestaurantLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/restaurant-billing-software-with-printer"
+            element={
+              <SiteLayout>
+                <PrinterBillingLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/restaurant-menu-management"
+            element={
+              <SiteLayout>
+                <MenuManagementLandingPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/features"
+            element={
+              <SiteLayout>
+                <FeaturesPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/whatsapp-receipts"
+            element={
+              <SiteLayout>
+                <WhatsappPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/security"
+            element={
+              <SiteLayout>
+                <SecurityPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/about"
+            element={
+              <SiteLayout>
+                <AboutPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/contact"
+            element={
+              <SiteLayout>
+                <ContactPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/blog"
+            element={
+              <SiteLayout>
+                <BlogIndexPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/blog/:slug"
+            element={
+              <SiteLayout>
+                <BlogPostPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/privacy"
+            element={
+              <SiteLayout>
+                <PrivacyPage />
+              </SiteLayout>
+            }
+          />
+          <Route
+            path="/terms"
+            element={
+              <SiteLayout>
+                <TermsPage />
+              </SiteLayout>
+            }
+          />
+
+          {/* Public Customer Digital Receipt & Pricing */}
           <Route path="/r/:token" element={<PublicReceiptPage />} />
-          <Route path="/pricing" element={<PricingPage />} />
-          <Route path="/auth" element={<AuthPage />} />
+          <Route path="/pricing" element={<PricingRouteGate />} />
+
+          {/* Non-Blocking Fast Auth & Onboarding */}
+          <Route path="/auth" element={<AuthRouteGate />} />
+          <Route path="/onboarding" element={<OnboardingGate />} />
+
+          {/* Authenticated POS Workspace */}
+          <Route
+            path="/dashboard"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <DashboardPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/billing"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <BillingPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/history"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <HistoryPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/menu"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>{isOwner ? <MenuPage /> : <Navigate to="/billing" replace />}</Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/whatsapp"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  {isOwner ? <WhatsappSettingsPage /> : <Navigate to="/billing" replace />}
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  {isOwner ? <PrinterSettingsPage /> : <Navigate to="/billing" replace />}
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  {isOwner ? <RestaurantSettingsPage /> : <Navigate to="/billing" replace />}
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+
           <Route
             path="*"
             element={
@@ -286,69 +499,7 @@ function AppRoutes() {
             }
           />
         </Routes>
-      </>
-    );
-  }
-
-  if (!restaurant) {
-    return (
-      <>
-        <RouteSeoSync />
-        <Routes>
-          {renderMarketingRoutes()}
-          <Route path="/r/:token" element={<PublicReceiptPage />} />
-          <Route path="/pricing" element={<PricingPage />} />
-          <Route path="/onboarding" element={<OnboardingPage />} />
-          <Route path="*" element={<Navigate to={safeNext || '/onboarding'} replace />} />
-        </Routes>
-      </>
-    );
-  }
-
-  const isOwner = effectiveRole === 'OWNER';
-
-  return (
-    <>
-      <RouteSeoSync />
-      <Routes>
-        {renderMarketingRoutes()}
-        <Route path="/r/:token" element={<PublicReceiptPage />} />
-        <Route path="/auth" element={<Navigate to={safeNext || '/dashboard'} replace />} />
-        <Route path="/onboarding" element={<Navigate to={safeNext || '/dashboard'} replace />} />
-        <Route
-          path="*"
-          element={
-            <Layout>
-              <Routes>
-                <Route path="/dashboard" element={<DashboardPage />} />
-                <Route path="/billing" element={<BillingPage />} />
-                <Route path="/history" element={<HistoryPage />} />
-                <Route
-                  path="/menu"
-                  element={isOwner ? <MenuPage /> : <Navigate to="/billing" replace />}
-                />
-                <Route
-                  path="/whatsapp"
-                  element={isOwner ? <WhatsappSettingsPage /> : <Navigate to="/billing" replace />}
-                />
-                <Route
-                  path="/printer"
-                  element={isOwner ? <PrinterSettingsPage /> : <Navigate to="/billing" replace />}
-                />
-                <Route
-                  path="/settings"
-                  element={isOwner ? <RestaurantSettingsPage /> : <Navigate to="/billing" replace />}
-                />
-                <Route
-                  path="/pricing"
-                  element={isOwner ? <PricingPage /> : <Navigate to="/billing" replace />}
-                />
-                <Route path="*" element={<Navigate to={safeNext || '/dashboard'} replace />} />
-              </Routes>
-            </Layout>
-          }
-        />
-      </Routes>
+      </Suspense>
     </>
   );
 }

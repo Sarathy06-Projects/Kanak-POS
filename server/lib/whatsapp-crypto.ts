@@ -15,8 +15,14 @@ function resolveEncryptionKey(): Buffer {
     return crypto.createHash('sha256').update(raw, 'utf8').digest();
   }
 
-  if (process.env.NODE_ENV === 'production' || process.env.VERCEL === '1') {
-    throw new Error('WHATSAPP_TOKEN_ENCRYPTION_KEY is required in production');
+  const isLocalDevOrTest =
+    (process.env.NODE_ENV === 'development' ||
+      process.env.NODE_ENV === 'test' ||
+      Boolean(process.env.VITEST)) &&
+    process.env.VERCEL !== '1';
+
+  if (!isLocalDevOrTest) {
+    throw new Error('WHATSAPP_TOKEN_ENCRYPTION_KEY is required in deployed environments');
   }
 
   // Deterministic non-production key derived from non-DB env fallback so local dev

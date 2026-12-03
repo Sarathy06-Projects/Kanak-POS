@@ -3,7 +3,11 @@ import { Hono } from 'hono';
 import { withTenantTx } from '../db/rls.js';
 import { auditLogs, bills, printJobs } from '../db/schema.js';
 import { type AppEnv, requireTenant } from '../lib/auth.js';
-import { parseUuidParam, recordPrintJobSchema } from '../lib/validators.js';
+import {
+  parseUuidParam,
+  recordPrintJobSchema,
+  updatePrintJobStatusSchema,
+} from '../lib/validators.js';
 
 export const printRoutes = new Hono<AppEnv>();
 
@@ -91,21 +95,21 @@ printRoutes.patch('/prints/:id', requireTenant, async (c) => {
   if (!id) {
     return c.json({ error: 'Invalid print job ID' }, 400);
   }
-  const body = (await c.req.json().catch(() => null)) as {
-    status?: 'SENT' | 'PRINTED' | 'FAILED';
-    errorDetails?: string | null;
-  } | null;
-
-  if (!body || !body.status || !['SENT', 'PRINTED', 'FAILED'].includes(body.status)) {
-    return c.json({ error: 'Valid print status is required' }, 400);
+  const body = await c.req.json().catch(() => null);
+  const parsed = updatePrintJobStatusSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json(
+      { error: parsed.error.issues[0]?.message || 'Valid print status is required' },
+      400
+    );
   }
 
   const updated = await withTenantTx(ctx, async (tx) => {
     const [job] = await tx
       .update(printJobs)
       .set({
-        status: body.status,
-        errorDetails: body.errorDetails ?? null,
+        status: parsed.data.status,
+        errorDetails: parsed.data.errorDetails ?? null,
         updatedAt: new Date(),
       })
       .where(and(eq(printJobs.id, id), eq(printJobs.restaurantId, ctx.tenantId)))

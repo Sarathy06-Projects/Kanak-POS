@@ -8,6 +8,11 @@ import {
   verifyRazorpayPaymentSignature,
 } from '../lib/razorpay.js';
 import {
+  type RazorpayOrderLike,
+  type RazorpayPaymentLike,
+  validateVerifiedRazorpayOrderAndPayment,
+} from '../lib/security.js';
+import {
   activateTenantSubscription,
   ensureSubscriptionChangeAllowed,
 } from '../lib/subscription-service.js';
@@ -28,31 +33,28 @@ paymentRoutes.post('/create-order', requireOwner, async (c) => {
   }
 
   const { amount, currency, receipt, planCode, billingPeriod, idempotencyKey } = parsed.data;
+  const normalizedCurrency = currency.toUpperCase();
 
-  if (amount < 100) {
-    return c.json({ error: 'Minimum order amount is 100 paise (INR 1.00)' }, 400);
+  if (normalizedCurrency !== 'INR') {
+    return c.json({ error: 'Only INR currency is supported for Kanak POS subscriptions' }, 400);
   }
 
-  // When purchasing a Kanak subscription plan, enforce authoritative server-side pricing
-  // and guard against duplicate active plan charges before calling Razorpay.
-  if (planCode && billingPeriod) {
-    const quote = computeSubscriptionQuote(planCode, billingPeriod);
-    if (amount !== quote.totalPayablePaise) {
-      return c.json(
-        { error: 'Order amount does not match authoritative subscription total' },
-        400
-      );
-    }
-
-    const allowance = await ensureSubscriptionChangeAllowed(
-      ctx,
-      planCode,
-      billingPeriod,
-      idempotencyKey
+  const quote = computeSubscriptionQuote(planCode, billingPeriod);
+  if (amount !== undefined && amount !== quote.totalPayablePaise) {
+    return c.json(
+      { error: 'Order amount does not match authoritative subscription total' },
+      400
     );
-    if (!allowance.allowed) {
-      return c.json({ error: allowance.error }, allowance.status);
-    }
+  }
+
+  const allowance = await ensureSubscriptionChangeAllowed(
+    ctx,
+    planCode,
+    billingPeriod,
+    idempotencyKey
+  );
+  if (!allowance.allowed) {
+    return c.json({ error: allowance.error }, allowance.status);
   }
 
   const cleanReceipt = (
@@ -62,13 +64,15 @@ paymentRoutes.post('/create-order', requireOwner, async (c) => {
   try {
     const { client } = createRazorpayClient();
     const order = await client.orders.create({
-      amount,
-      currency: currency.toUpperCase(),
+      amount: quote.totalPayablePaise,
+      currency: 'INR',
       receipt: cleanReceipt,
       notes: {
         restaurantId: ctx.tenantId,
-        ...(planCode ? { planCode } : {}),
-        ...(billingPeriod ? { billingPeriod } : {}),
+        userId: ctx.userId,
+        planCode,
+        billingPeriod,
+        expectedAmountPaise: String(quote.totalPayablePaise),
       },
     });
 
@@ -106,7 +110,6 @@ paymentRoutes.post('/verify-payment', requireOwner, async (c) => {
     razorpay_signature,
     planCode,
     billingPeriod,
-    idempotencyKey,
   } = parsed.data;
 
   let keySecret: string;
@@ -134,37 +137,71 @@ paymentRoutes.post('/verify-payment', requireOwner, async (c) => {
     );
   }
 
-  if (planCode && billingPeriod) {
-    const outcome = await activateTenantSubscription(ctx, {
-      planCode,
-      billingPeriod,
-      idempotencyKey: idempotencyKey || `rzp_${razorpay_payment_id}`,
-      paymentMetadata: {
-        gateway: 'RAZORPAY',
-        razorpayOrderId: razorpay_order_id,
-        razorpayPaymentId: razorpay_payment_id,
-      },
-    });
+  const quote = computeSubscriptionQuote(planCode, billingPeriod);
 
-    if ('error' in outcome) {
-      return c.json({ verified: true, error: outcome.error }, outcome.status);
+  let fetchedOrder: RazorpayOrderLike;
+  let fetchedPayment: RazorpayPaymentLike;
+  try {
+    const { client } = createRazorpayClient();
+    fetchedOrder = (await client.orders.fetch(razorpay_order_id)) as RazorpayOrderLike;
+    fetchedPayment = (await client.payments.fetch(razorpay_payment_id)) as RazorpayPaymentLike;
+
+    if (
+      fetchedPayment.status === 'authorized' &&
+      fetchedPayment.order_id === razorpay_order_id &&
+      Number(fetchedPayment.amount) === quote.totalPayablePaise &&
+      String(fetchedPayment.currency || '').toUpperCase() === 'INR'
+    ) {
+      fetchedPayment = (await client.payments.capture(
+        razorpay_payment_id,
+        quote.totalPayablePaise,
+        'INR'
+      )) as RazorpayPaymentLike;
     }
-
-    return c.json(
-      {
-        verified: true,
-        order_id: razorpay_order_id,
-        payment_id: razorpay_payment_id,
-        subscription: outcome.subscription,
-        idempotentReplay: outcome.idempotentReplay,
-      },
-      200
-    );
+  } catch (err) {
+    const mapped = parseRazorpayApiError(err);
+    console.error('Razorpay authoritative verification fetch failed:', mapped.message);
+    return c.json({ verified: false, error: mapped.message }, mapped.status);
   }
 
-  return c.json({
-    verified: true,
-    order_id: razorpay_order_id,
-    payment_id: razorpay_payment_id,
+  const bindingCheck = validateVerifiedRazorpayOrderAndPayment({
+    order: fetchedOrder,
+    payment: fetchedPayment,
+    expectedOrderId: razorpay_order_id,
+    expectedPaymentId: razorpay_payment_id,
+    expectedTenantId: ctx.tenantId,
+    expectedPlanCode: planCode,
+    expectedBillingPeriod: billingPeriod,
+    expectedAmountPaise: quote.totalPayablePaise,
   });
+
+  if (!bindingCheck.ok) {
+    return c.json({ verified: false, error: bindingCheck.error }, bindingCheck.status);
+  }
+
+  const outcome = await activateTenantSubscription(ctx, {
+    planCode,
+    billingPeriod,
+    idempotencyKey: `rzp_${razorpay_payment_id}`,
+    paymentMetadata: {
+      gateway: 'RAZORPAY',
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: razorpay_payment_id,
+    },
+  });
+
+  if ('error' in outcome) {
+    return c.json({ verified: true, error: outcome.error }, outcome.status);
+  }
+
+  return c.json(
+    {
+      verified: true,
+      order_id: razorpay_order_id,
+      payment_id: razorpay_payment_id,
+      subscription: outcome.subscription,
+      idempotentReplay: outcome.idempotentReplay,
+    },
+    200
+  );
 });

@@ -1,4 +1,4 @@
-import { getActiveSessionToken } from './auth';
+import { getActiveSessionToken, setFallbackSessionToken } from './auth';
 import type {
   Bill,
   BillItem,
@@ -56,8 +56,8 @@ export class ApiError extends Error {
   }
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = await getActiveSessionToken();
+async function apiRequest<T>(path: string, init: RequestInit = {}, retried401 = false): Promise<T> {
+  const token = await getActiveSessionToken(retried401);
   if (!token) {
     throw new ApiError('Not authenticated', 401);
   }
@@ -77,6 +77,11 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     ...init,
     headers,
   });
+
+  if (res.status === 401 && !retried401) {
+    setFallbackSessionToken(null);
+    return apiRequest<T>(path, init, true);
+  }
 
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -328,25 +333,12 @@ export const api = {
       history: TenantSubscription[];
     }>('/subscriptions/current'),
 
-  checkoutSubscription: (data: {
-    planCode: PlanCode;
-    billingPeriod: BillingPeriod;
-    idempotencyKey: string;
-  }) =>
-    apiRequest<{ subscription: TenantSubscription; idempotentReplay: boolean }>(
-      '/subscriptions',
-      {
-        method: 'POST',
-        body: JSON.stringify(data),
-      }
-    ),
-
   createRazorpayOrder: (data: {
-    amount: number;
+    amount?: number;
     currency: string;
     receipt?: string;
-    planCode?: PlanCode;
-    billingPeriod?: BillingPeriod;
+    planCode: PlanCode;
+    billingPeriod: BillingPeriod;
     idempotencyKey?: string;
   }) =>
     apiRequest<{
@@ -363,8 +355,8 @@ export const api = {
     razorpay_order_id: string;
     razorpay_payment_id: string;
     razorpay_signature: string;
-    planCode?: PlanCode;
-    billingPeriod?: BillingPeriod;
+    planCode: PlanCode;
+    billingPeriod: BillingPeriod;
     idempotencyKey?: string;
   }) =>
     apiRequest<{

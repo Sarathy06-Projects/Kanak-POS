@@ -5,6 +5,7 @@ import { categories, menuItems } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import {
   categoryInputSchema,
+  menuItemAvailabilitySchema,
   menuItemInputSchema,
   parseUuidParam,
   reorderCategoriesSchema,
@@ -256,15 +257,16 @@ menuRoutes.patch('/menu-items/:id/availability', requireOwner, async (c) => {
   if (!id) {
     return c.json({ error: 'Invalid menu item ID' }, 400);
   }
-  const body = (await c.req.json().catch(() => null)) as { isAvailable?: boolean } | null;
-  if (!body || typeof body.isAvailable !== 'boolean') {
+  const body = await c.req.json().catch(() => null);
+  const parsed = menuItemAvailabilitySchema.safeParse(body);
+  if (!parsed.success) {
     return c.json({ error: 'isAvailable boolean is required' }, 400);
   }
 
   const updated = await withTenantTx(ctx, async (tx) => {
     const [item] = await tx
       .update(menuItems)
-      .set({ isAvailable: body.isAvailable, updatedAt: new Date() })
+      .set({ isAvailable: parsed.data.isAvailable, updatedAt: new Date() })
       .where(and(eq(menuItems.id, id), eq(menuItems.restaurantId, ctx.tenantId)))
       .returning();
     return item ?? null;
