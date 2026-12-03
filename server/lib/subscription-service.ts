@@ -84,122 +84,154 @@ export async function activateTenantSubscription(
     : input.idempotencyKey;
   const quote = computeSubscriptionQuote(planCode, billingPeriod);
 
-  return withTenantTx(ctx, async (tx) => {
-    const [existingByKey] = await tx
-      .select()
-      .from(tenantSubscriptions)
-      .where(
-        and(
-          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.idempotencyKey, idempotencyKey)
-        )
-      );
+  try {
+    return await withTenantTx(ctx, async (tx) => {
+      const [existingByKey] = await tx
+        .select()
+        .from(tenantSubscriptions)
+        .where(
+          and(
+            eq(tenantSubscriptions.restaurantId, ctx.tenantId),
+            eq(tenantSubscriptions.idempotencyKey, idempotencyKey)
+          )
+        );
 
-    if (existingByKey) {
-      if (
-        existingByKey.planCode !== planCode ||
-        existingByKey.billingPeriod !== billingPeriod
-      ) {
+      if (existingByKey) {
+        if (
+          existingByKey.planCode !== planCode ||
+          existingByKey.billingPeriod !== billingPeriod
+        ) {
+          return {
+            error: 'This payment was already applied to a different subscription plan.',
+            status: 409 as const,
+          };
+        }
         return {
-          error: 'This payment was already applied to a different subscription plan.',
-          status: 409 as const,
+          subscription: existingByKey,
+          idempotentReplay: true,
+          status: 200 as const,
+        };
+      }
+
+      if (paymentMetadata) {
+        const [priorOrderAudit] = await tx
+          .select({ id: auditLogs.id })
+          .from(auditLogs)
+          .where(
+            and(
+              eq(auditLogs.restaurantId, ctx.tenantId),
+              eq(auditLogs.entityType, 'SUBSCRIPTION'),
+              or(
+                sql`${auditLogs.metadata}->'payment'->>'razorpayOrderId' = ${paymentMetadata.razorpayOrderId}`,
+                sql`${auditLogs.metadata}->'payment'->>'razorpayPaymentId' = ${paymentMetadata.razorpayPaymentId}`
+              )
+            )
+          )
+          .limit(1);
+
+        if (priorOrderAudit) {
+          return {
+            error: 'This Razorpay order or payment has already been consumed.',
+            status: 409 as const,
+          };
+        }
+      }
+
+      const [active] = await tx
+        .select()
+        .from(tenantSubscriptions)
+        .where(
+          and(
+            eq(tenantSubscriptions.restaurantId, ctx.tenantId),
+            eq(tenantSubscriptions.status, 'ACTIVE')
+          )
+        );
+
+      if (active) {
+        if (active.planCode === planCode && active.billingPeriod === billingPeriod) {
+          return {
+            error: `Your restaurant already has an active ${quote.planName} (${
+              billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
+            }) subscription.`,
+            status: 409 as const,
+          };
+        }
+
+        await tx
+          .update(tenantSubscriptions)
+          .set({ status: 'SUPERSEDED' })
+          .where(eq(tenantSubscriptions.id, active.id));
+      }
+
+      const [created] = await tx
+        .insert(tenantSubscriptions)
+        .values({
+          restaurantId: ctx.tenantId,
+          planCode,
+          billingPeriod,
+          status: 'ACTIVE',
+          idempotencyKey,
+          basePricePaise: quote.basePricePaise,
+          gstRateBps: quote.gstRateBps,
+          gstPaise: quote.gstPaise,
+          totalPayablePaise: quote.totalPayablePaise,
+          currency: 'INR',
+          createdByUserId: ctx.userId,
+        })
+        .returning();
+
+      await tx.insert(auditLogs).values({
+        restaurantId: ctx.tenantId,
+        actorUserId: ctx.userId,
+        actorName: ctx.displayName,
+        action: active ? 'SUBSCRIPTION_CHANGED' : 'SUBSCRIPTION_ACTIVATED',
+        entityType: 'SUBSCRIPTION',
+        entityId: created.id,
+        metadata: {
+          planCode,
+          billingPeriod,
+          basePricePaise: quote.basePricePaise,
+          gstPaise: quote.gstPaise,
+          totalPayablePaise: quote.totalPayablePaise,
+          ...(paymentMetadata ? { payment: paymentMetadata } : {}),
+        },
+      });
+
+      return {
+        subscription: created,
+        idempotentReplay: false,
+        status: 201 as const,
+      };
+    });
+  } catch (err) {
+    const code =
+      (err as { code?: string; cause?: { code?: string } } | null)?.code ||
+      (err as { cause?: { code?: string } } | null)?.cause?.code;
+    if (code === '23505') {
+      const existing = await withTenantTx(ctx, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(tenantSubscriptions)
+          .where(
+            and(
+              eq(tenantSubscriptions.restaurantId, ctx.tenantId),
+              eq(tenantSubscriptions.idempotencyKey, idempotencyKey)
+            )
+          );
+        return row ?? null;
+      });
+      if (existing) {
+        return {
+          subscription: existing,
+          idempotentReplay: true,
+          status: 200 as const,
         };
       }
       return {
-        subscription: existingByKey,
-        idempotentReplay: true,
-        status: 200 as const,
+        error: 'A concurrent subscription update is already in progress.',
+        status: 409 as const,
       };
     }
-
-    if (paymentMetadata) {
-      const [priorOrderAudit] = await tx
-        .select({ id: auditLogs.id })
-        .from(auditLogs)
-        .where(
-          and(
-            eq(auditLogs.restaurantId, ctx.tenantId),
-            eq(auditLogs.entityType, 'SUBSCRIPTION'),
-            or(
-              sql`${auditLogs.metadata}->'payment'->>'razorpayOrderId' = ${paymentMetadata.razorpayOrderId}`,
-              sql`${auditLogs.metadata}->'payment'->>'razorpayPaymentId' = ${paymentMetadata.razorpayPaymentId}`
-            )
-          )
-        )
-        .limit(1);
-
-      if (priorOrderAudit) {
-        return {
-          error: 'This Razorpay order or payment has already been consumed.',
-          status: 409 as const,
-        };
-      }
-    }
-
-    const [active] = await tx
-      .select()
-      .from(tenantSubscriptions)
-      .where(
-        and(
-          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.status, 'ACTIVE')
-        )
-      );
-
-    if (active) {
-      if (active.planCode === planCode && active.billingPeriod === billingPeriod) {
-        return {
-          error: `Your restaurant already has an active ${quote.planName} (${
-            billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
-          }) subscription.`,
-          status: 409 as const,
-        };
-      }
-
-      await tx
-        .update(tenantSubscriptions)
-        .set({ status: 'SUPERSEDED' })
-        .where(eq(tenantSubscriptions.id, active.id));
-    }
-
-    const [created] = await tx
-      .insert(tenantSubscriptions)
-      .values({
-        restaurantId: ctx.tenantId,
-        planCode,
-        billingPeriod,
-        status: 'ACTIVE',
-        idempotencyKey,
-        basePricePaise: quote.basePricePaise,
-        gstRateBps: quote.gstRateBps,
-        gstPaise: quote.gstPaise,
-        totalPayablePaise: quote.totalPayablePaise,
-        currency: 'INR',
-        createdByUserId: ctx.userId,
-      })
-      .returning();
-
-    await tx.insert(auditLogs).values({
-      restaurantId: ctx.tenantId,
-      actorUserId: ctx.userId,
-      actorName: ctx.displayName,
-      action: active ? 'SUBSCRIPTION_CHANGED' : 'SUBSCRIPTION_ACTIVATED',
-      entityType: 'SUBSCRIPTION',
-      entityId: created.id,
-      metadata: {
-        planCode,
-        billingPeriod,
-        basePricePaise: quote.basePricePaise,
-        gstPaise: quote.gstPaise,
-        totalPayablePaise: quote.totalPayablePaise,
-        ...(paymentMetadata ? { payment: paymentMetadata } : {}),
-      },
-    });
-
-    return {
-      subscription: created,
-      idempotentReplay: false,
-      status: 201 as const,
-    };
-  });
+    throw err;
+  }
 }

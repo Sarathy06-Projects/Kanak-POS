@@ -20,11 +20,14 @@ export interface MembershipSummary {
   timezone: string;
 }
 
+export type RestaurantRow = typeof restaurants.$inferSelect;
+
 export type AppEnv = {
   Variables: {
     authUser: AuthUser;
     tenantCtx: TenantContext | null;
     memberships: MembershipSummary[];
+    activeRestaurant: RestaurantRow | null;
   };
 };
 
@@ -72,8 +75,36 @@ export async function verifyNeonAuthJwt(token: string): Promise<AuthUser> {
   };
 }
 
-export async function getUserMemberships(userId: string): Promise<MembershipSummary[]> {
+export async function getUserMemberships(
+  userId: string,
+  includeRestaurant = false
+): Promise<{ memberships: MembershipSummary[]; restaurantsById: Map<string, RestaurantRow> }> {
   const adminDb = getAdminHttpDb();
+  if (includeRestaurant) {
+    const rows = await adminDb
+      .select({
+        membership: tenantMemberships,
+        restaurant: restaurants,
+      })
+      .from(tenantMemberships)
+      .innerJoin(restaurants, eq(tenantMemberships.restaurantId, restaurants.id))
+      .where(and(eq(tenantMemberships.userId, userId), eq(tenantMemberships.status, 'ACTIVE')));
+
+    const restaurantsById = new Map<string, RestaurantRow>();
+    const memberships = rows.map((r) => {
+      restaurantsById.set(r.restaurant.id, r.restaurant);
+      return {
+        restaurantId: r.membership.restaurantId,
+        restaurantName: r.restaurant.name,
+        role: r.membership.role as TenantRole,
+        displayName: r.membership.displayName,
+        currency: r.restaurant.currency,
+        timezone: r.restaurant.timezone,
+      };
+    });
+    return { memberships, restaurantsById };
+  }
+
   const rows = await adminDb
     .select({
       restaurantId: tenantMemberships.restaurantId,
@@ -87,10 +118,13 @@ export async function getUserMemberships(userId: string): Promise<MembershipSumm
     .innerJoin(restaurants, eq(tenantMemberships.restaurantId, restaurants.id))
     .where(and(eq(tenantMemberships.userId, userId), eq(tenantMemberships.status, 'ACTIVE')));
 
-  return rows.map((r) => ({
-    ...r,
-    role: r.role as TenantRole,
-  }));
+  return {
+    memberships: rows.map((r) => ({
+      ...r,
+      role: r.role as TenantRole,
+    })),
+    restaurantsById: new Map(),
+  };
 }
 
 export async function authMiddleware(c: Context<AppEnv>, next: Next) {
@@ -112,7 +146,8 @@ export async function authMiddleware(c: Context<AppEnv>, next: Next) {
     return c.json({ error: 'Invalid or expired session token' }, 401);
   }
 
-  const memberships = await getUserMemberships(user.id);
+  const isMeRoute = c.req.path === '/api/me';
+  const { memberships, restaurantsById } = await getUserMemberships(user.id, isMeRoute);
   const requestedTenantId = c.req.header('X-Tenant-Id')?.trim();
 
   let activeMembership: MembershipSummary | undefined;
@@ -121,7 +156,7 @@ export async function authMiddleware(c: Context<AppEnv>, next: Next) {
     if (!activeMembership) {
       // Allow /api/me to recover gracefully from a stale client-side tenant ID
       // while strictly rejecting stale/cross-tenant headers on all other endpoints.
-      if (c.req.path === '/api/me') {
+      if (isMeRoute) {
         activeMembership = memberships[0];
       } else {
         return c.json({ error: 'Access denied to requested restaurant tenant' }, 403);
@@ -133,6 +168,10 @@ export async function authMiddleware(c: Context<AppEnv>, next: Next) {
 
   c.set('authUser', user);
   c.set('memberships', memberships);
+  c.set(
+    'activeRestaurant',
+    activeMembership ? (restaurantsById.get(activeMembership.restaurantId) ?? null) : null
+  );
   c.set(
     'tenantCtx',
     activeMembership

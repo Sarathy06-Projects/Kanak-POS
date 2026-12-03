@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getAdminDb, getAdminHttpDb } from '../db/client.js';
-import { withTenantTx, type TenantContext } from '../db/rls.js';
+import { withTenantReadBatch, withTenantTx, type TenantContext } from '../db/rls.js';
 import {
   auditLogs,
   bills,
@@ -857,125 +857,100 @@ whatsappProtectedRoutes.post('/whatsapp/callback', requireOwner, async (c) => {
 whatsappProtectedRoutes.get('/whatsapp/status', requireTenant, async (c) => {
   const ctx = c.get('tenantCtx')!;
 
-  const result = await withTenantTx(ctx, async (tx) => {
-    const [rest] = await tx
-      .select({ timezone: restaurants.timezone, name: restaurants.name })
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
-
-    const [account] = await tx
-      .select()
-      .from(whatsappAccounts)
-      .where(eq(whatsappAccounts.restaurantId, ctx.tenantId))
-      .limit(1);
-
-    const [activeNumber] = await tx
-      .select({
-        id: whatsappNumbers.id,
-        phoneNumberId: whatsappNumbers.phoneNumberId,
-        maskedNumber: whatsappNumbers.maskedNumber,
-        verificationStatus: whatsappNumbers.verificationStatus,
-        qualityRating: whatsappNumbers.qualityRating,
-        isActive: whatsappNumbers.isActive,
-      })
-      .from(whatsappNumbers)
-      .where(and(eq(whatsappNumbers.restaurantId, ctx.tenantId), eq(whatsappNumbers.isActive, true)))
-      .limit(1);
-
-    const templates = await tx
-      .select()
-      .from(whatsappTemplates)
-      .where(eq(whatsappTemplates.restaurantId, ctx.tenantId));
-
-    const period = getBillingPeriodKey(rest?.timezone || 'Asia/Kolkata');
-
-    const [activeSub] = await tx
-      .select({ planCode: tenantSubscriptions.planCode })
-      .from(tenantSubscriptions)
-      .where(
-        and(
-          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.status, 'ACTIVE')
+  const [restRows, accountRows, activeNumRows, templates, activeSubRows, usageRows, rawRecent] =
+    await withTenantReadBatch(ctx, (db) => [
+      db
+        .select({ timezone: restaurants.timezone, name: restaurants.name })
+        .from(restaurants)
+        .where(eq(restaurants.id, ctx.tenantId)),
+      db
+        .select()
+        .from(whatsappAccounts)
+        .where(eq(whatsappAccounts.restaurantId, ctx.tenantId))
+        .limit(1),
+      db
+        .select({
+          id: whatsappNumbers.id,
+          phoneNumberId: whatsappNumbers.phoneNumberId,
+          maskedNumber: whatsappNumbers.maskedNumber,
+          verificationStatus: whatsappNumbers.verificationStatus,
+          qualityRating: whatsappNumbers.qualityRating,
+          isActive: whatsappNumbers.isActive,
+        })
+        .from(whatsappNumbers)
+        .where(and(eq(whatsappNumbers.restaurantId, ctx.tenantId), eq(whatsappNumbers.isActive, true)))
+        .limit(1),
+      db.select().from(whatsappTemplates).where(eq(whatsappTemplates.restaurantId, ctx.tenantId)),
+      db
+        .select({ planCode: tenantSubscriptions.planCode })
+        .from(tenantSubscriptions)
+        .where(
+          and(
+            eq(tenantSubscriptions.restaurantId, ctx.tenantId),
+            eq(tenantSubscriptions.status, 'ACTIVE')
+          )
         )
-      )
-      .limit(1);
+        .limit(1),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(messageUsage)
+        .where(
+          and(
+            eq(messageUsage.restaurantId, ctx.tenantId),
+            eq(messageUsage.billable, true),
+            sql`${messageUsage.billingPeriod} = to_char(now() AT TIME ZONE coalesce((SELECT timezone FROM public.restaurants WHERE id = ${ctx.tenantId}), 'Asia/Kolkata'), 'YYYY-MM')`
+          )
+        ),
+      ctx.role === 'OWNER'
+        ? db
+            .select({
+              msg: whatsappMessages,
+              billNumber: bills.billNumber,
+              totalPaise: bills.totalPaise,
+            })
+            .from(whatsappMessages)
+            .leftJoin(bills, eq(whatsappMessages.billId, bills.id))
+            .where(eq(whatsappMessages.restaurantId, ctx.tenantId))
+            .orderBy(desc(whatsappMessages.createdAt))
+            .limit(25)
+        : db
+            .select({
+              msg: whatsappMessages,
+              billNumber: bills.billNumber,
+              totalPaise: bills.totalPaise,
+            })
+            .from(whatsappMessages)
+            .leftJoin(bills, eq(whatsappMessages.billId, bills.id))
+            .where(sql`false`),
+    ]);
 
-    const planCode = (activeSub?.planCode as PlanCode | undefined) || null;
-    const monthlyLimit = planCode ? KANAK_PLANS[planCode].whatsappReceiptsMonthlyLimit : null;
+  const rest = restRows[0];
+  const account = accountRows[0];
+  const activeNumber = activeNumRows[0];
+  const period = getBillingPeriodKey(rest?.timezone || 'Asia/Kolkata');
+  const planCode = (activeSubRows[0]?.planCode as PlanCode | undefined) || null;
+  const monthlyLimit = planCode ? KANAK_PLANS[planCode].whatsappReceiptsMonthlyLimit : null;
+  const usedThisPeriod = Number(usageRows[0]?.count || 0);
+  const connected = Boolean(account && account.connectionStatus === 'CONNECTED' && activeNumber);
 
-    const usageRows = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(messageUsage)
-      .where(
-        and(
-          eq(messageUsage.restaurantId, ctx.tenantId),
-          eq(messageUsage.billingPeriod, period),
-          eq(messageUsage.billable, true)
-        )
-      );
-    const usedThisPeriod = Number(usageRows[0]?.count || 0);
-
-    const connected = Boolean(account && account.connectionStatus === 'CONNECTED' && activeNumber);
-
-    if (ctx.role !== 'OWNER') {
-      return {
-        connected,
-        account: account
-          ? {
-              businessDisplayName: account.businessDisplayName,
-              connectionStatus: account.connectionStatus,
-              connectionMode: account.connectionMode,
-              autoSendOnFinalize: account.autoSendOnFinalize,
-              defaultTemplateName: account.defaultTemplateName,
-            }
-          : null,
-        activeNumber: activeNumber
-          ? {
-              maskedNumber: activeNumber.maskedNumber,
-              verificationStatus: activeNumber.verificationStatus,
-            }
-          : null,
-        templates,
-        usage: {
-          billingPeriod: period,
-          sentCount: usedThisPeriod,
-          monthlyLimit,
-          planCode,
-        },
-        recentMessages: [],
-      };
-    }
-
-    const rawRecent = await tx
-      .select({
-        msg: whatsappMessages,
-        billNumber: bills.billNumber,
-        totalPaise: bills.totalPaise,
-      })
-      .from(whatsappMessages)
-      .leftJoin(bills, eq(whatsappMessages.billId, bills.id))
-      .where(eq(whatsappMessages.restaurantId, ctx.tenantId))
-      .orderBy(desc(whatsappMessages.createdAt))
-      .limit(25);
-
-    return {
+  if (ctx.role !== 'OWNER') {
+    return c.json({
       connected,
       account: account
         ? {
-            id: account.id,
-            wabaId: account.wabaId,
             businessDisplayName: account.businessDisplayName,
             connectionStatus: account.connectionStatus,
             connectionMode: account.connectionMode,
             autoSendOnFinalize: account.autoSendOnFinalize,
             defaultTemplateName: account.defaultTemplateName,
-            connectedAt: account.connectedAt,
-            disconnectedAt: account.disconnectedAt,
-            lastSuccessfulSendAt: account.lastSuccessfulSendAt,
-            lastError: account.lastError,
           }
         : null,
-      activeNumber: activeNumber ?? null,
+      activeNumber: activeNumber
+        ? {
+            maskedNumber: activeNumber.maskedNumber,
+            verificationStatus: activeNumber.verificationStatus,
+          }
+        : null,
       templates,
       usage: {
         billingPeriod: period,
@@ -983,15 +958,41 @@ whatsappProtectedRoutes.get('/whatsapp/status', requireTenant, async (c) => {
         monthlyLimit,
         planCode,
       },
-      recentMessages: rawRecent.map((r) => ({
-        ...sanitizeMessageRecord(r.msg),
-        billNumber: r.billNumber || null,
-        totalPaise: r.totalPaise ?? null,
-      })),
-    };
-  });
+      recentMessages: [],
+    });
+  }
 
-  return c.json(result);
+  return c.json({
+    connected,
+    account: account
+      ? {
+          id: account.id,
+          wabaId: account.wabaId,
+          businessDisplayName: account.businessDisplayName,
+          connectionStatus: account.connectionStatus,
+          connectionMode: account.connectionMode,
+          autoSendOnFinalize: account.autoSendOnFinalize,
+          defaultTemplateName: account.defaultTemplateName,
+          connectedAt: account.connectedAt,
+          disconnectedAt: account.disconnectedAt,
+          lastSuccessfulSendAt: account.lastSuccessfulSendAt,
+          lastError: account.lastError,
+        }
+      : null,
+    activeNumber: activeNumber ?? null,
+    templates,
+    usage: {
+      billingPeriod: period,
+      sentCount: usedThisPeriod,
+      monthlyLimit,
+      planCode,
+    },
+    recentMessages: rawRecent.map((r) => ({
+      ...sanitizeMessageRecord(r.msg),
+      billNumber: r.billNumber || null,
+      totalPaise: r.totalPaise ?? null,
+    })),
+  });
 });
 
 // 4. Update Owner WhatsApp delivery preferences (WA-10)
@@ -1566,46 +1567,41 @@ whatsappProtectedRoutes.get('/bills/:billId/message-status', requireTenant, asyn
 
   const baseUrl = resolvePublicBaseUrl(c.req.url, c.req.header('Origin'));
 
-  const data = await withTenantTx(ctx, async (tx) => {
-    const [bill] = await tx
+  const [billRows, msgs, linkRows] = await withTenantReadBatch(ctx, (db) => [
+    db
       .select({ id: bills.id })
       .from(bills)
       .where(and(eq(bills.id, billId), eq(bills.restaurantId, ctx.tenantId)))
-      .limit(1);
-
-    if (!bill) return null;
-
-    const msgs = await tx
+      .limit(1),
+    db
       .select()
       .from(whatsappMessages)
       .where(and(eq(whatsappMessages.billId, billId), eq(whatsappMessages.restaurantId, ctx.tenantId)))
-      .orderBy(desc(whatsappMessages.createdAt));
-
-    const [linkRow] = await tx
+      .orderBy(desc(whatsappMessages.createdAt)),
+    db
       .select()
       .from(receiptLinks)
       .where(and(eq(receiptLinks.billId, billId), eq(receiptLinks.restaurantId, ctx.tenantId)))
-      .limit(1);
+      .limit(1),
+  ]);
 
-    let receiptUrl: string | null = null;
-    if (linkRow && !linkRow.revokedAt && linkRow.expiresAt > new Date()) {
-      try {
-        receiptUrl = `${baseUrl}/r/${decryptWhatsappToken(linkRow.tokenCiphertext)}`;
-      } catch {
-        receiptUrl = null;
-      }
-    }
-
-    return {
-      messages: msgs.map(sanitizeMessageRecord),
-      latestStatus: msgs[0]?.status ?? null,
-      receiptUrl,
-    };
-  });
-
-  if (!data) {
+  if (!billRows[0]) {
     return c.json({ error: 'Bill not found' }, 404);
   }
 
-  return c.json(data);
+  const linkRow = linkRows[0];
+  let receiptUrl: string | null = null;
+  if (linkRow && !linkRow.revokedAt && linkRow.expiresAt > new Date()) {
+    try {
+      receiptUrl = `${baseUrl}/r/${decryptWhatsappToken(linkRow.tokenCiphertext)}`;
+    } catch {
+      receiptUrl = null;
+    }
+  }
+
+  return c.json({
+    messages: msgs.map(sanitizeMessageRecord),
+    latestStatus: msgs[0]?.status ?? null,
+    receiptUrl,
+  });
 });

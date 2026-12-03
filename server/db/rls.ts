@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
-import { getAppDb, usingDedicatedAppRole } from './client.js';
+import type { BatchItem } from 'drizzle-orm/batch';
+import { getAppDb, getAppHttpDb, usingDedicatedAppRole } from './client.js';
 
 export type TenantRole = 'OWNER' | 'CASHIER';
 
@@ -11,6 +12,7 @@ export interface TenantContext {
 }
 
 export type AppTx = Parameters<Parameters<ReturnType<typeof getAppDb>['transaction']>[0]>[0];
+export type AppHttpDb = ReturnType<typeof getAppHttpDb>;
 
 function isTransientWsError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -19,6 +21,40 @@ function isTransientWsError(err: unknown): boolean {
   const type = (target as { type?: string }).type;
   const code = (target as { code?: string }).code;
   return type === 'error' || code === 'ECONNRESET' || code === 'ETIMEDOUT';
+}
+
+/**
+ * Executes a batch of read-only tenant queries inside a single-round-trip
+ * Neon HTTP transaction under the non-BYPASSRLS `restaurantos_app` role.
+ * Collapses BEGIN + set_config + N sequential SELECTs + COMMIT into 1 HTTPS call.
+ */
+export async function withTenantReadBatch<
+  const TQueries extends readonly [BatchItem<'pg'>, ...BatchItem<'pg'>[]],
+>(
+  ctx: TenantContext,
+  buildQueries: (db: AppHttpDb | AppTx) => TQueries
+): Promise<{ [K in keyof TQueries]: Awaited<TQueries[K]> }> {
+  if (usingDedicatedAppRole()) {
+    const httpDb = getAppHttpDb();
+    const setConfigQuery = httpDb.execute(
+      sql`SELECT
+        set_config('app.current_tenant_id', ${ctx.tenantId}, true),
+        set_config('app.current_user_id', ${ctx.userId}, true),
+        set_config('app.current_role', ${ctx.role}, true)`
+    );
+    const queries = buildQueries(httpDb);
+    const batchResults = await httpDb.batch([
+      setConfigQuery,
+      ...(queries as unknown as [BatchItem<'pg'>, ...BatchItem<'pg'>[]]),
+    ]);
+    return batchResults.slice(1) as { [K in keyof TQueries]: Awaited<TQueries[K]> };
+  }
+
+  return withTenantTx(ctx, async (tx) => {
+    const queries = buildQueries(tx);
+    const resolved = await Promise.all(queries as unknown as Promise<unknown>[]);
+    return resolved as unknown as { [K in keyof TQueries]: Awaited<TQueries[K]> };
+  });
 }
 
 /**

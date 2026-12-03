@@ -21,4 +21,4 @@ Disallow: /settings/
 Disallow: /r/
 Disallow: /api/
 
-Sitemap: https://kanak-eta.vercel.app/sitemap.xml
+Sitemap: https://kanakpos.resonance.org.in/sitemap.xml

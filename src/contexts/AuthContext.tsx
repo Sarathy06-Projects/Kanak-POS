@@ -3,11 +3,19 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
 import { ApiError, api, getStoredTenantId, setStoredTenantId } from '../lib/api';
-import { authClient, getActiveSessionToken, setFallbackSessionToken } from '../lib/auth';
+import {
+  authClient,
+  getActiveSessionToken,
+  hasAuthSessionHint,
+  setAuthSessionHint,
+  setFallbackSessionToken,
+} from '../lib/auth';
+import { clearAllTenantCaches } from '../lib/tenant-cache';
 import type {
   AuthUser,
   MembershipSummary,
@@ -28,17 +36,37 @@ interface AuthContextValue {
   cashierModeLocked: boolean;
   restaurant: Restaurant | null;
   refreshMe: (forceSessionRefresh?: boolean) => Promise<void>;
+  updateRestaurantState: (restaurant: Restaurant) => void;
   switchRestaurant: (restaurantId: string) => Promise<void>;
   toggleCashierMode: (locked: boolean) => void;
   signOut: () => Promise<void>;
   printReceipt: (doc: ReceiptDocument, jobType: 'INITIAL' | 'REPRINT' | 'TEST') => Promise<void>;
 }
 
+const PROTECTED_PREFIXES = [
+  '/dashboard',
+  '/billing',
+  '/history',
+  '/menu',
+  '/whatsapp',
+  '/printer',
+  '/settings',
+  '/onboarding',
+];
+
+function isProtectedPath(pathname: string): boolean {
+  return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { showToast } = useToast();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const p = window.location.pathname;
+    return isProtectedPath(p) || hasAuthSessionHint();
+  });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [memberships, setMemberships] = useState<MembershipSummary[]>([]);
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
@@ -96,11 +124,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshMe();
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (isProtectedPath(pathname) || hasAuthSessionHint()) {
+      refreshMe();
+      return;
+    }
+
+    // On public marketing/auth routes without a prior session hint, defer optional
+    // background session check until after initial paint so first load stays at 0ms.
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => {
+        refreshMe();
+      }, { timeout: 1500 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      refreshMe();
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, [refreshMe]);
+
+  const updateRestaurantState = useCallback((nextRestaurant: Restaurant) => {
+    setRestaurant(nextRestaurant);
+  }, []);
 
   const switchRestaurant = useCallback(
     async (restaurantId: string) => {
+      clearAllTenantCaches();
       setStoredTenantId(restaurantId);
       setCashierModeLocked(false);
       await refreshMe();
@@ -114,6 +170,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore remote signout errors
     }
+    clearAllTenantCaches();
+    setAuthSessionHint(false);
     setFallbackSessionToken(null);
     setStoredTenantId(null);
     setUser(null);
@@ -175,24 +233,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const effectiveRole: TenantRole | null =
     activeRole === 'OWNER' && cashierModeLocked ? 'CASHIER' : activeRole;
 
+  const contextValue = useMemo<AuthContextValue>(
+    () => ({
+      loading,
+      user,
+      memberships,
+      activeTenantId,
+      activeRole,
+      effectiveRole,
+      cashierModeLocked,
+      restaurant,
+      refreshMe,
+      updateRestaurantState,
+      switchRestaurant,
+      toggleCashierMode: setCashierModeLocked,
+      signOut,
+      printReceipt,
+    }),
+    [
+      loading,
+      user,
+      memberships,
+      activeTenantId,
+      activeRole,
+      effectiveRole,
+      cashierModeLocked,
+      restaurant,
+      refreshMe,
+      updateRestaurantState,
+      switchRestaurant,
+      signOut,
+      printReceipt,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        loading,
-        user,
-        memberships,
-        activeTenantId,
-        activeRole,
-        effectiveRole,
-        cashierModeLocked,
-        restaurant,
-        refreshMe,
-        switchRestaurant,
-        toggleCashierMode: setCashierModeLocked,
-        signOut,
-        printReceipt,
-      }}
-    >
+    <AuthContext.Provider value={contextValue}>
       <div id="app-root-shell">{children}</div>
       <div id="receipt-print-portal" aria-hidden="true">
         {printDoc && (

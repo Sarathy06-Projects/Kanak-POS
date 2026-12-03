@@ -15,27 +15,29 @@ import { whatsappProtectedRoutes, whatsappPublicRoutes } from './routes/whatsapp
 export function createApp() {
   const app = new Hono<AppEnv>().basePath('/api');
 
-  app.use(
-    '/public/*',
-    cors({
-      origin: '*',
-      allowMethods: ['GET', 'OPTIONS'],
-      allowHeaders: ['Content-Type'],
-    })
-  );
+  const publicCors = cors({
+    origin: '*',
+    allowMethods: ['GET', 'OPTIONS'],
+    allowHeaders: ['Content-Type'],
+    credentials: false,
+  });
 
-  app.use(
-    '/*',
-    cors({
-      origin: (origin, c) => {
-        if (!origin) return null;
-        return isTrustedOrigin(origin, c.req.url) ? origin : null;
-      },
-      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Content-Type', 'Authorization', 'X-Tenant-Id'],
-      credentials: true,
-    })
-  );
+  const protectedCors = cors({
+    origin: (origin, c) => {
+      if (!origin) return null;
+      return isTrustedOrigin(origin, c.req.url) ? origin : null;
+    },
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Tenant-Id'],
+    credentials: true,
+  });
+
+  app.use('/*', async (c, next) => {
+    if (c.req.path.startsWith('/api/public/')) {
+      return publicCors(c, next);
+    }
+    return protectedCors(c, next);
+  });
 
   app.use(
     '/public/receipts/*',

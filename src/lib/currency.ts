@@ -1,14 +1,27 @@
 import type { TaxMode } from './types';
 
-export function formatMoney(paise: number, currency = 'INR'): string {
-  const value = paise / 100;
-  try {
-    return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
+const moneyFormatterCache = new Map<string, Intl.NumberFormat>();
+
+function getMoneyFormatter(currency: string): Intl.NumberFormat {
+  const locale = currency === 'INR' ? 'en-IN' : 'en-US';
+  const cacheKey = `${locale}:${currency}`;
+  let formatter = moneyFormatterCache.get(cacheKey);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(value);
+    });
+    moneyFormatterCache.set(cacheKey, formatter);
+  }
+  return formatter;
+}
+
+export function formatMoney(paise: number, currency = 'INR'): string {
+  const value = paise / 100;
+  try {
+    return getMoneyFormatter(currency).format(value);
   } catch {
     return `${currency} ${(paise / 100).toFixed(2)}`;
   }
@@ -169,10 +182,12 @@ export function computeCartPreview(
   };
 }
 
-export function formatDateTimeInTz(iso: string | null | undefined, timeZone = 'Asia/Kolkata'): string {
-  if (!iso) return '—';
-  try {
-    return new Intl.DateTimeFormat('en-IN', {
+const dateTimeFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getDateTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = dateTimeFormatterCache.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-IN', {
       timeZone,
       day: '2-digit',
       month: 'short',
@@ -180,7 +195,16 @@ export function formatDateTimeInTz(iso: string | null | undefined, timeZone = 'A
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
-    }).format(new Date(iso));
+    });
+    dateTimeFormatterCache.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+export function formatDateTimeInTz(iso: string | null | undefined, timeZone = 'Asia/Kolkata'): string {
+  if (!iso) return '—';
+  try {
+    return getDateTimeFormatter(timeZone).format(new Date(iso));
   } catch {
     return new Date(iso).toLocaleString();
   }

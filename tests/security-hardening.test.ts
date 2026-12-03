@@ -16,6 +16,7 @@ import { getSafeNextPath } from '../src/lib/safe-redirect';
 
 describe('Security hardening controls (SEC-001 through SEC-012)', () => {
   it('SEC-004: restricts CORS origins to allowlisted app origins and rejects arbitrary third parties', async () => {
+    expect(isTrustedOrigin('https://kanakpos.resonance.org.in')).toBe(true);
     expect(isTrustedOrigin('https://kanak-eta.vercel.app')).toBe(true);
     expect(isTrustedOrigin('http://localhost:5173')).toBe(true);
     expect(isTrustedOrigin('https://evil-attacker.example')).toBe(false);
@@ -27,9 +28,15 @@ describe('Security hardening controls (SEC-001 through SEC-012)', () => {
     expect(blockedRes.headers.get('access-control-allow-origin')).toBeNull();
 
     const allowedRes = await app.request('/api/health', {
-      headers: { Origin: 'https://kanak-eta.vercel.app' },
+      headers: { Origin: 'https://kanakpos.resonance.org.in' },
     });
-    expect(allowedRes.headers.get('access-control-allow-origin')).toBe('https://kanak-eta.vercel.app');
+    expect(allowedRes.headers.get('access-control-allow-origin')).toBe('https://kanakpos.resonance.org.in');
+
+    const publicRes = await app.request('/api/public/receipts/invalidtoken123456789012', {
+      headers: { Origin: 'https://third-party-qr.example' },
+    });
+    expect(publicRes.headers.get('access-control-allow-origin')).toBe('*');
+    expect(publicRes.headers.get('access-control-allow-credentials')).toBeNull();
   });
 
   it('SEC-005: redacts cashierJoinCode for CASHIER role while preserving it for OWNER', () => {

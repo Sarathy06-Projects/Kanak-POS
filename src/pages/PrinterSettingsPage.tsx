@@ -16,7 +16,7 @@ import { formatDateTimeInTz } from '../lib/currency';
 import { AppleSegmented } from '../components/AppleControls';
 
 export function PrinterSettingsPage() {
-  const { restaurant, refreshMe, printReceipt } = useAuth();
+  const { restaurant, updateRestaurantState, printReceipt } = useAuth();
   const { showToast } = useToast();
 
   const [paperWidth, setPaperWidth] = useState<PaperWidth>(restaurant?.receiptPaperWidth || '80mm');
@@ -34,7 +34,9 @@ export function PrinterSettingsPage() {
     restaurant?.receiptFooter || 'Thank you for visiting!'
   );
   const [saving, setSaving] = useState(false);
-  const [printJobs, setPrintJobs] = useState<PrintJob[]>([]);
+  const [printJobs, setPrintJobs] = useState<PrintJob[]>(
+    () => api.peekPrintJobs()?.value.printJobs ?? []
+  );
 
   useEffect(() => {
     if (restaurant) {
@@ -47,9 +49,9 @@ export function PrinterSettingsPage() {
     }
   }, [restaurant]);
 
-  const loadPrintJobs = async () => {
+  const loadPrintJobs = async (force = false) => {
     try {
-      const res = await api.listPrintJobs();
+      const res = await api.listPrintJobs(force);
       setPrintJobs(res.printJobs);
     } catch {
       // ignore
@@ -57,14 +59,14 @@ export function PrinterSettingsPage() {
   };
 
   useEffect(() => {
-    loadPrintJobs();
+    loadPrintJobs(Boolean(api.peekPrintJobs()?.isStale));
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.updatePrinterSettings({
+      const res = await api.updatePrinterSettings({
         receiptPaperWidth: paperWidth,
         receiptMarginMm: marginMm,
         receiptAlignment: alignment,
@@ -72,7 +74,7 @@ export function PrinterSettingsPage() {
         printerName,
         receiptFooter,
       });
-      await refreshMe();
+      updateRestaurantState(res.restaurant);
       showToast('Printer settings saved', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save printer settings', 'error');

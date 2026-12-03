@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getAdminDb } from '../db/client.js';
-import { withTenantTx } from '../db/rls.js';
+import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
 import { auditLogs, categories, menuItems, restaurants, tenantMemberships } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { sanitizeRestaurantForRole } from '../lib/security.js';
@@ -67,16 +67,13 @@ onboardingRoutes.get('/me', async (c) => {
   const user = c.get('authUser');
   const memberships = c.get('memberships');
   const tenantCtx = c.get('tenantCtx');
+  let restaurant = c.get('activeRestaurant');
 
-  let restaurant = null;
-  if (tenantCtx) {
-    restaurant = await withTenantTx(tenantCtx, async (tx) => {
-      const [row] = await tx
-        .select()
-        .from(restaurants)
-        .where(eq(restaurants.id, tenantCtx.tenantId));
-      return row ?? null;
-    });
+  if (tenantCtx && !restaurant) {
+    const [rows] = await withTenantReadBatch(tenantCtx, (db) => [
+      db.select().from(restaurants).where(eq(restaurants.id, tenantCtx.tenantId)),
+    ]);
+    restaurant = rows[0] ?? null;
   }
 
   return c.json({
@@ -257,23 +254,16 @@ onboardingRoutes.post('/restaurants/join', async (c) => {
 
 onboardingRoutes.get('/restaurant/profile', requireTenant, async (c) => {
   const ctx = c.get('tenantCtx')!;
-  const data = await withTenantTx(ctx, async (tx) => {
-    const [restaurant] = await tx
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
-    const members = await tx
-      .select()
-      .from(tenantMemberships)
-      .where(eq(tenantMemberships.restaurantId, ctx.tenantId));
-    return {
-      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
-      members,
-      role: ctx.role,
-    };
-  });
+  const [restaurantRows, members] = await withTenantReadBatch(ctx, (db) => [
+    db.select().from(restaurants).where(eq(restaurants.id, ctx.tenantId)),
+    db.select().from(tenantMemberships).where(eq(tenantMemberships.restaurantId, ctx.tenantId)),
+  ]);
 
-  return c.json(data);
+  return c.json({
+    restaurant: sanitizeRestaurantForRole(restaurantRows[0] ?? null, ctx.role),
+    members,
+    role: ctx.role,
+  });
 });
 
 onboardingRoutes.put('/restaurant/profile', requireOwner, async (c) => {

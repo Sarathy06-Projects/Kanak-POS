@@ -245,3 +245,15 @@ $$;
 REVOKE ALL ON FUNCTION public.get_public_receipt_by_hash(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_public_receipt_by_hash(text) TO restaurantos_app;
 GRANT EXECUTE ON FUNCTION public.get_public_receipt_by_hash(text) TO neondb_owner;
+
+-- Performance indexes for bill filtering, dashboard aggregates, print jobs, and WhatsApp lookups
+CREATE INDEX IF NOT EXISTS bills_restaurant_status_finalized_idx
+  ON public.bills (restaurant_id, status, finalized_at);
+CREATE INDEX IF NOT EXISTS print_jobs_restaurant_created_idx
+  ON public.print_jobs (restaurant_id, created_at);
+CREATE INDEX IF NOT EXISTS tenant_subscriptions_restaurant_status_idx
+  ON public.tenant_subscriptions (restaurant_id, status);
+CREATE INDEX IF NOT EXISTS whatsapp_messages_restaurant_bill_created_idx
+  ON public.whatsapp_messages (restaurant_id, bill_id, created_at);
+CREATE INDEX IF NOT EXISTS whatsapp_messages_restaurant_created_idx
+  ON public.whatsapp_messages (restaurant_id, created_at);

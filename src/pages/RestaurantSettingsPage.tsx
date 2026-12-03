@@ -8,30 +8,47 @@ import type { Restaurant, TaxMode, TenantMember } from '../lib/types';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
 
 export function RestaurantSettingsPage() {
-  const { refreshMe } = useAuth();
+  const { updateRestaurantState } = useAuth();
   const { showToast } = useToast();
 
-  const [loading, setLoading] = useState(true);
+  const initialCached = api.peekProfile();
+  const [loading, setLoading] = useState(!initialCached);
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [members, setMembers] = useState<TenantMember[]>([]);
-  const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
+  const [members, setMembers] = useState<TenantMember[]>(initialCached?.value.members ?? []);
+  const [restaurant, setRestaurant] = useState<Restaurant | null>(
+    initialCached?.value.restaurant ?? null
+  );
 
   // Form fields
-  const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [phone, setPhone] = useState('');
-  const [gstin, setGstin] = useState('');
-  const [currency, setCurrency] = useState('INR');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
-  const [taxMode, setTaxMode] = useState<TaxMode>('EXCLUSIVE');
-  const [taxLabel, setTaxLabel] = useState('GST');
-  const [taxRatePercent, setTaxRatePercent] = useState('5');
-  const [splitGst, setSplitGst] = useState(true);
-  const [maxDiscountPercent, setMaxDiscountPercent] = useState('25');
-  const [roundToNearestRupee, setRoundToNearestRupee] = useState(false);
-  const [receiptFooter, setReceiptFooter] = useState('');
-  const [billPrefix, setBillPrefix] = useState('INV');
+  const [name, setName] = useState(initialCached?.value.restaurant.name ?? '');
+  const [address, setAddress] = useState(initialCached?.value.restaurant.address || '');
+  const [phone, setPhone] = useState(initialCached?.value.restaurant.phone || '');
+  const [gstin, setGstin] = useState(initialCached?.value.restaurant.gstin || '');
+  const [currency, setCurrency] = useState(initialCached?.value.restaurant.currency ?? 'INR');
+  const [timezone, setTimezone] = useState(
+    initialCached?.value.restaurant.timezone ?? 'Asia/Kolkata'
+  );
+  const [taxMode, setTaxMode] = useState<TaxMode>(
+    initialCached?.value.restaurant.taxMode ?? 'EXCLUSIVE'
+  );
+  const [taxLabel, setTaxLabel] = useState(initialCached?.value.restaurant.taxLabel ?? 'GST');
+  const [taxRatePercent, setTaxRatePercent] = useState(
+    initialCached ? bpsToPercentString(initialCached.value.restaurant.taxRateBps) : '5'
+  );
+  const [splitGst, setSplitGst] = useState(initialCached?.value.restaurant.splitGst ?? true);
+  const [maxDiscountPercent, setMaxDiscountPercent] = useState(
+    initialCached ? bpsToPercentString(initialCached.value.restaurant.maxDiscountPercentBps) : '25'
+  );
+  const [roundToNearestRupee, setRoundToNearestRupee] = useState(
+    initialCached?.value.restaurant.roundToNearestRupee ?? false
+  );
+  const [receiptFooter, setReceiptFooter] = useState(
+    initialCached?.value.restaurant.receiptFooter ?? ''
+  );
+  const [billPrefix, setBillPrefix] = useState(
+    initialCached?.value.restaurant.billPrefix ?? 'INV'
+  );
 
   const syncForm = (r: Restaurant) => {
     setRestaurant(r);
@@ -51,20 +68,22 @@ export function RestaurantSettingsPage() {
     setBillPrefix(r.billPrefix);
   };
 
-  const load = async () => {
+  const load = async (force = false) => {
     try {
-      const res = await api.getProfile();
+      const res = await api.getProfile(force);
       syncForm(res.restaurant);
       setMembers(res.members);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load profile', 'error');
+      if (!restaurant) {
+        showToast(err instanceof Error ? err.message : 'Failed to load profile', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    load(Boolean(initialCached?.isStale));
   }, []);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -88,7 +107,7 @@ export function RestaurantSettingsPage() {
         billPrefix,
       });
       syncForm(res.restaurant);
-      await refreshMe();
+      updateRestaurantState(res.restaurant);
       showToast('Restaurant profile & tax configuration saved', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update profile', 'error');
@@ -104,7 +123,7 @@ export function RestaurantSettingsPage() {
     try {
       const res = await api.uploadLogo(file);
       syncForm(res.restaurant);
-      await refreshMe();
+      updateRestaurantState(res.restaurant);
       showToast('Logo uploaded to Neon Object Storage', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Logo upload failed', 'error');
@@ -117,6 +136,7 @@ export function RestaurantSettingsPage() {
     try {
       const res = await api.updateCashierCode({ enabled, regenerate });
       syncForm(res.restaurant);
+      updateRestaurantState(res.restaurant);
       showToast(enabled ? 'Cashier join code active' : 'Cashier join code disabled', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update join code', 'error');
@@ -127,7 +147,7 @@ export function RestaurantSettingsPage() {
     if (!window.confirm('Revoke cashier access for this user?')) return;
     try {
       await api.revokeMember(memberId);
-      await load();
+      await load(true);
       showToast('Cashier access revoked', 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not revoke access', 'error');

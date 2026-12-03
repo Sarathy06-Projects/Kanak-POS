@@ -13,7 +13,7 @@ import {
   Store,
   Menu,
   X,
-  Plus,
+  Sparkles,
   PanelLeftClose,
   PanelLeftOpen,
   CreditCard,
@@ -304,18 +304,13 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden items-center gap-1.5 rounded-full border border-black/[0.06] bg-white px-3 py-1 text-[11.5px] font-medium text-[#6E6E73] md:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34C759]" />
-              {restaurant?.receiptPaperWidth || '80mm'} ·{' '}
-              {restaurant?.printerRoute === 'EDGE_HUB' ? 'Edge Hub' : 'Browser Print'}
-            </div>
-            {location.pathname !== '/billing' && (
+            {isOwner && (
               <Link
-                to="/billing"
-                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#0071E3] px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#0077ED] sm:px-4"
+                to="/pricing"
+                className="kanak-shiny-btn inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-semibold tracking-[-0.01em] text-white"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New Bill</span>
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Upgrade Plan</span>
               </Link>
             )}
           </div>

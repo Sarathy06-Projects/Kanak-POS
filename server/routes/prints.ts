@@ -1,6 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls.js';
+import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
 import { auditLogs, bills, printJobs } from '../db/schema.js';
 import { type AppEnv, requireTenant } from '../lib/auth.js';
 import {
@@ -13,14 +13,14 @@ export const printRoutes = new Hono<AppEnv>();
 
 printRoutes.get('/prints', requireTenant, async (c) => {
   const ctx = c.get('tenantCtx')!;
-  const jobs = await withTenantTx(ctx, async (tx) => {
-    return tx
+  const [jobs] = await withTenantReadBatch(ctx, (db) => [
+    db
       .select()
       .from(printJobs)
       .where(eq(printJobs.restaurantId, ctx.tenantId))
       .orderBy(desc(printJobs.createdAt))
-      .limit(25);
-  });
+      .limit(25),
+  ]);
   return c.json({ printJobs: jobs });
 });
 

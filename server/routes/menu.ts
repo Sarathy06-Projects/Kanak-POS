@@ -1,6 +1,6 @@
 import { and, asc, count, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls.js';
+import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
 import { categories, menuItems } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import {
@@ -15,23 +15,20 @@ export const menuRoutes = new Hono<AppEnv>();
 
 menuRoutes.get('/menu', requireTenant, async (c) => {
   const ctx = c.get('tenantCtx')!;
-  const data = await withTenantTx(ctx, async (tx) => {
-    const catRows = await tx
+  const [catRows, itemRows] = await withTenantReadBatch(ctx, (db) => [
+    db
       .select()
       .from(categories)
       .where(eq(categories.restaurantId, ctx.tenantId))
-      .orderBy(asc(categories.displayOrder), asc(categories.name));
-
-    const itemRows = await tx
+      .orderBy(asc(categories.displayOrder), asc(categories.name)),
+    db
       .select()
       .from(menuItems)
       .where(eq(menuItems.restaurantId, ctx.tenantId))
-      .orderBy(asc(menuItems.name));
+      .orderBy(asc(menuItems.name)),
+  ]);
 
-    return { categories: catRows, items: itemRows };
-  });
-
-  return c.json(data);
+  return c.json({ categories: catRows, items: itemRows });
 });
 
 menuRoutes.post('/categories', requireOwner, async (c) => {

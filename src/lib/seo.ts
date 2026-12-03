@@ -1,7 +1,7 @@
 import { BLOG_POSTS } from './blog-data';
 
 export const SITE_URL = (
-  import.meta.env?.VITE_SITE_URL || 'https://kanak-eta.vercel.app'
+  import.meta.env?.VITE_SITE_URL || 'https://kanakpos.resonance.org.in'
 ).replace(/\/+$/, '');
 
 export const SUPPORT_EMAIL = import.meta.env?.VITE_SUPPORT_EMAIL || 'support@kanakpos.in';

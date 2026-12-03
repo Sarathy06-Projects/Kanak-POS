@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import {
   Search,
@@ -33,33 +33,185 @@ interface CartRow {
   quantity: number;
 }
 
+interface PersistedDraftCart {
+  cart: CartRow[];
+  discountMode: 'NONE' | 'PERCENT' | 'FLAT';
+  discountInput: string;
+  paymentMethod: PaymentMethod;
+  customerName: string;
+  billNote: string;
+}
+
+function getCartStorageKey(tenantId: string | undefined): string | null {
+  return tenantId ? `kanak.activeCart.${tenantId}` : null;
+}
+
+function loadSavedCart(tenantId: string | undefined): PersistedDraftCart | null {
+  const key = getCartStorageKey(tenantId);
+  if (!key) return null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedDraftCart;
+    if (!Array.isArray(parsed.cart)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const MenuTile = memo(function MenuTile({
+  item,
+  qty,
+  currency,
+  onAdd,
+}: {
+  item: MenuItem;
+  qty: number;
+  currency: string;
+  onAdd: (item: MenuItem) => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={!item.isAvailable}
+      onClick={() => onAdd(item)}
+      className={`menu-tile-card relative flex min-h-[104px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-150 active:scale-[0.98] ${
+        !item.isAvailable
+          ? 'cursor-not-allowed border-black/[0.05] bg-[#F5F5F7] opacity-55'
+          : qty > 0
+            ? 'border-[#0071E3] bg-[#0071E3]/[0.055] ring-2 ring-[#0071E3]/15'
+            : 'border-black/[0.08] bg-white hover:border-[#0071E3]/45 hover:shadow-[0_4px_14px_rgba(0,0,0,0.04)]'
+      }`}
+    >
+      <div className="pr-6 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[#1D1D1F]">
+        {item.name}
+      </div>
+      <div className="mt-3 flex items-center justify-between">
+        <span className="font-mono-receipt text-[13.5px] font-semibold tabular-nums text-[#0071E3]">
+          {formatMoney(item.pricePaise, currency)}
+        </span>
+        {!item.isAvailable && (
+          <span className="rounded-full bg-[#FF3B30]/12 px-2 py-0.5 text-[10px] font-semibold text-[#C41E15]">
+            Out
+          </span>
+        )}
+      </div>
+      {qty > 0 && (
+        <span className="absolute top-2.5 right-2.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-[#0071E3] px-1.5 text-xs font-bold text-white shadow-xs">
+          {qty}
+        </span>
+      )}
+    </button>
+  );
+});
+
+const CartLineRow = memo(function CartLineRow({
+  row,
+  currency,
+  onAdjust,
+  onRemove,
+}: {
+  row: CartRow;
+  currency: string;
+  onAdjust: (menuItemId: string, delta: number) => void;
+  onRemove: (menuItemId: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.05] bg-[#F5F5F7]/75 px-3 py-2.5 sm:flex-nowrap">
+      <div className="min-w-0 flex-1 basis-[140px]">
+        <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">{row.name}</div>
+        <div className="font-mono-receipt text-[11.5px] text-[#6E6E73]">
+          {formatMoney(row.unitPricePaise, currency)} × {row.quantity}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5 rounded-full border border-black/[0.07] bg-white p-0.5 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => onAdjust(row.menuItemId, -1)}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
+            aria-label={`Decrease ${row.name}`}
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="w-6 text-center font-mono-receipt text-xs font-bold tabular-nums text-[#1D1D1F]">
+            {row.quantity}
+          </span>
+          <button
+            type="button"
+            onClick={() => onAdjust(row.menuItemId, 1)}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
+            aria-label={`Increase ${row.name}`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="w-[72px] text-right font-mono-receipt text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
+          {formatMoney(row.unitPricePaise * row.quantity, currency)}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onRemove(row.menuItemId)}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#86868B] hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
+          aria-label={`Remove ${row.name}`}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export function BillingPage() {
   const { restaurant, effectiveRole, printReceipt } = useAuth();
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [loadingMenu, setLoadingMenu] = useState(true);
+  const initialMenuCache = api.peekMenu();
+  const initialWaCache = api.peekWhatsappStatus();
+  const initialSavedCart = useMemo(
+    () => (searchParams.get('draft') ? null : loadSavedCart(restaurant?.id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [categories, setCategories] = useState<Category[]>(
+    () => initialMenuCache?.value.categories.filter((c) => c.isActive) ?? []
+  );
+  const [items, setItems] = useState<MenuItem[]>(() => initialMenuCache?.value.items ?? []);
+  const [loadingMenu, setLoadingMenu] = useState(!initialMenuCache);
 
   const [activeCategoryId, setActiveCategoryId] = useState<string>('ALL');
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
 
   // Cart state
   const [draftBillId, setDraftBillId] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => crypto.randomUUID());
-  const [cart, setCart] = useState<CartRow[]>([]);
-  const [discountMode, setDiscountMode] = useState<'NONE' | 'PERCENT' | 'FLAT'>('NONE');
-  const [discountInput, setDiscountInput] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
-  const [customerName, setCustomerName] = useState('');
-  const [billNote, setBillNote] = useState('');
+  const [cart, setCart] = useState<CartRow[]>(() => initialSavedCart?.cart ?? []);
+  const [discountMode, setDiscountMode] = useState<'NONE' | 'PERCENT' | 'FLAT'>(
+    () => initialSavedCart?.discountMode ?? 'NONE'
+  );
+  const [discountInput, setDiscountInput] = useState(() => initialSavedCart?.discountInput ?? '');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    () => initialSavedCart?.paymentMethod ?? 'CASH'
+  );
+  const [customerName, setCustomerName] = useState(() => initialSavedCart?.customerName ?? '');
+  const [billNote, setBillNote] = useState(() => initialSavedCart?.billNote ?? '');
   const [customerPhone, setCustomerPhone] = useState('');
   const [whatsappConsent, setWhatsappConsent] = useState(false);
-  const [waConnected, setWaConnected] = useState(false);
-  const [waMaskedNumber, setWaMaskedNumber] = useState<string | null>(null);
-  const [waAutoSend, setWaAutoSend] = useState(false);
+  const [waConnected, setWaConnected] = useState(Boolean(initialWaCache?.value.connected));
+  const [waMaskedNumber, setWaMaskedNumber] = useState<string | null>(
+    initialWaCache?.value.activeNumber?.maskedNumber || null
+  );
+  const [waAutoSend, setWaAutoSend] = useState(
+    Boolean(initialWaCache?.value.account?.autoSendOnFinalize)
+  );
 
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -68,48 +220,72 @@ export function BillingPage() {
   const currency = restaurant?.currency || 'INR';
 
   useEffect(() => {
+    const key = getCartStorageKey(restaurant?.id);
+    if (!key || draftBillId || finalizedReceipt) return;
+    try {
+      if (cart.length === 0 && !customerName && !billNote && discountMode === 'NONE') {
+        sessionStorage.removeItem(key);
+      } else {
+        sessionStorage.setItem(
+          key,
+          JSON.stringify({ cart, discountMode, discountInput, paymentMethod, customerName, billNote })
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [restaurant?.id, draftBillId, finalizedReceipt, cart, discountMode, discountInput, paymentMethod, customerName, billNote]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const draftId = searchParams.get('draft');
+
     const load = async () => {
       try {
-        const res = await api.getMenu();
-        setCategories(res.categories.filter((c) => c.isActive));
-        setItems(res.items);
+        const [menuRes, billRes] = await Promise.all([
+          api.getMenu(Boolean(initialMenuCache?.isStale)),
+          draftId ? api.getBill(draftId) : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
 
-        const draftId = searchParams.get('draft');
-        if (draftId) {
-          const billRes = await api.getBill(draftId);
-          if (billRes.bill.status === 'DRAFT') {
-            setDraftBillId(billRes.bill.id);
-            setCart(
-              billRes.items
-                .filter((bi) => bi.menuItemId)
-                .map((bi) => ({
-                  menuItemId: bi.menuItemId!,
-                  name: bi.itemNameSnapshot,
-                  unitPricePaise: bi.unitPricePaiseSnapshot,
-                  quantity: bi.quantity,
-                }))
-            );
-            setPaymentMethod(billRes.bill.paymentMethod);
-            setCustomerName(billRes.bill.customerName || '');
-            setBillNote(billRes.bill.billNote || '');
-            if (billRes.bill.discountType === 'PERCENT') {
-              setDiscountMode('PERCENT');
-              setDiscountInput(bpsToPercentString(billRes.bill.discountValueBps));
-            } else if (billRes.bill.discountType === 'FLAT') {
-              setDiscountMode('FLAT');
-              setDiscountInput(paiseToInputString(billRes.bill.discountPaise));
-            }
+        setCategories(menuRes.categories.filter((c) => c.isActive));
+        setItems(menuRes.items);
+
+        if (billRes && billRes.bill.status === 'DRAFT') {
+          setDraftBillId(billRes.bill.id);
+          setCart(
+            billRes.items
+              .filter((bi) => bi.menuItemId)
+              .map((bi) => ({
+                menuItemId: bi.menuItemId!,
+                name: bi.itemNameSnapshot,
+                unitPricePaise: bi.unitPricePaiseSnapshot,
+                quantity: bi.quantity,
+              }))
+          );
+          setPaymentMethod(billRes.bill.paymentMethod);
+          setCustomerName(billRes.bill.customerName || '');
+          setBillNote(billRes.bill.billNote || '');
+          if (billRes.bill.discountType === 'PERCENT') {
+            setDiscountMode('PERCENT');
+            setDiscountInput(bpsToPercentString(billRes.bill.discountValueBps));
+          } else if (billRes.bill.discountType === 'FLAT') {
+            setDiscountMode('FLAT');
+            setDiscountInput(paiseToInputString(billRes.bill.discountPaise));
           }
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Failed to load menu', 'error');
+        if (!cancelled && !items.length) {
+          showToast(err instanceof Error ? err.message : 'Failed to load menu', 'error');
+        }
       } finally {
-        setLoadingMenu(false);
+        if (!cancelled) setLoadingMenu(false);
       }
 
       api
-        .getWhatsappStatus()
+        .getWhatsappStatus(Boolean(initialWaCache?.isStale))
         .then((wa) => {
+          if (cancelled) return;
           setWaConnected(wa.connected);
           setWaMaskedNumber(wa.activeNumber?.maskedNumber || null);
           setWaAutoSend(Boolean(wa.account?.autoSendOnFinalize));
@@ -118,7 +294,11 @@ export function BillingPage() {
           // Optional feature; ignore if WhatsApp status unavailable
         });
     };
+
     load();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -139,40 +319,44 @@ export function BillingPage() {
   const activeCategoryIds = useMemo(() => new Set(categories.map((c) => c.id)), [categories]);
 
   const visibleItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return items.filter((item) => {
       if (!activeCategoryIds.has(item.categoryId)) return false;
       if (activeCategoryId !== 'ALL' && item.categoryId !== activeCategoryId) return false;
       if (q && !item.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [items, activeCategoryIds, activeCategoryId, search]);
+  }, [items, activeCategoryIds, activeCategoryId, deferredSearch]);
 
   const cartQtyMap = useMemo(() => new Map(cart.map((c) => [c.menuItemId, c.quantity])), [cart]);
+  const totalCartItems = useMemo(() => cart.reduce((s, r) => s + r.quantity, 0), [cart]);
 
-  const addItemToCart = (item: MenuItem) => {
-    if (!item.isAvailable) {
-      showToast(`"${item.name}" is marked unavailable`, 'error');
-      return;
-    }
-    setCart((prev) => {
-      const idx = prev.findIndex((row) => row.menuItemId === item.id);
-      if (idx >= 0) {
-        return prev.map((row, i) => (i === idx ? { ...row, quantity: row.quantity + 1 } : row));
+  const addItemToCart = useCallback(
+    (item: MenuItem) => {
+      if (!item.isAvailable) {
+        showToast(`"${item.name}" is marked unavailable`, 'error');
+        return;
       }
-      return [
-        ...prev,
-        {
-          menuItemId: item.id,
-          name: item.name,
-          unitPricePaise: item.pricePaise,
-          quantity: 1,
-        },
-      ];
-    });
-  };
+      setCart((prev) => {
+        const idx = prev.findIndex((row) => row.menuItemId === item.id);
+        if (idx >= 0) {
+          return prev.map((row, i) => (i === idx ? { ...row, quantity: row.quantity + 1 } : row));
+        }
+        return [
+          ...prev,
+          {
+            menuItemId: item.id,
+            name: item.name,
+            unitPricePaise: item.pricePaise,
+            quantity: 1,
+          },
+        ];
+      });
+    },
+    [showToast]
+  );
 
-  const adjustQuantity = (menuItemId: string, delta: number) => {
+  const adjustQuantity = useCallback((menuItemId: string, delta: number) => {
     setCart((prev) =>
       prev
         .map((row) =>
@@ -180,13 +364,21 @@ export function BillingPage() {
         )
         .filter((row) => row.quantity > 0)
     );
-  };
+  }, []);
 
-  const removeLine = (menuItemId: string) => {
+  const removeLine = useCallback((menuItemId: string) => {
     setCart((prev) => prev.filter((row) => row.menuItemId !== menuItemId));
-  };
+  }, []);
 
   const resetCartForNextBill = () => {
+    const key = getCartStorageKey(restaurant?.id);
+    if (key) {
+      try {
+        sessionStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+    }
     setDraftBillId(null);
     setIdempotencyKey(crypto.randomUUID());
     setCart([]);
@@ -259,6 +451,14 @@ export function BillingPage() {
         setDraftBillId(res.bill.id);
         showToast('Draft bill saved', 'success');
       } else {
+        const key = getCartStorageKey(restaurant?.id);
+        if (key) {
+          try {
+            sessionStorage.removeItem(key);
+          } catch {
+            // ignore
+          }
+        }
         const doc: ReceiptDocument = {
           restaurant: res.restaurant,
           bill: res.bill,
@@ -384,43 +584,15 @@ export function BillingPage() {
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {visibleItems.map((item) => {
-              const qty = cartQtyMap.get(item.id) || 0;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={!item.isAvailable}
-                  onClick={() => addItemToCart(item)}
-                  className={`relative flex min-h-[104px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-150 active:scale-[0.98] ${
-                    !item.isAvailable
-                      ? 'cursor-not-allowed border-black/[0.05] bg-[#F5F5F7] opacity-55'
-                      : qty > 0
-                        ? 'border-[#0071E3] bg-[#0071E3]/[0.055] ring-2 ring-[#0071E3]/15'
-                        : 'border-black/[0.08] bg-white hover:border-[#0071E3]/45 hover:shadow-[0_4px_14px_rgba(0,0,0,0.04)]'
-                  }`}
-                >
-                  <div className="pr-6 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[#1D1D1F]">
-                    {item.name}
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="font-mono-receipt text-[13.5px] font-semibold tabular-nums text-[#0071E3]">
-                      {formatMoney(item.pricePaise, currency)}
-                    </span>
-                    {!item.isAvailable && (
-                      <span className="rounded-full bg-[#FF3B30]/12 px-2 py-0.5 text-[10px] font-semibold text-[#C41E15]">
-                        Out
-                      </span>
-                    )}
-                  </div>
-                  {qty > 0 && (
-                    <span className="absolute top-2.5 right-2.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-[#0071E3] px-1.5 text-xs font-bold text-white shadow-xs">
-                      {qty}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {visibleItems.map((item) => (
+              <MenuTile
+                key={item.id}
+                item={item}
+                qty={cartQtyMap.get(item.id) || 0}
+                currency={currency}
+                onAdd={addItemToCart}
+              />
+            ))}
           </div>
         )}
       </section>
@@ -436,7 +608,7 @@ export function BillingPage() {
               {draftBillId ? 'Editing Draft Bill' : 'Current Bill'}
             </h2>
             <p className="text-xs text-[#6E6E73]">
-              {cart.reduce((s, r) => s + r.quantity, 0)} items selected
+              {totalCartItems} items selected
             </p>
           </div>
           {cart.length > 0 && (
@@ -459,56 +631,13 @@ export function BillingPage() {
             </div>
           ) : (
             cart.map((row) => (
-              <div
+              <CartLineRow
                 key={row.menuItemId}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.05] bg-[#F5F5F7]/75 px-3 py-2.5 sm:flex-nowrap"
-              >
-                <div className="min-w-0 flex-1 basis-[140px]">
-                  <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
-                    {row.name}
-                  </div>
-                  <div className="font-mono-receipt text-[11.5px] text-[#6E6E73]">
-                    {formatMoney(row.unitPricePaise, currency)} × {row.quantity}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <div className="flex items-center gap-0.5 rounded-full border border-black/[0.07] bg-white p-0.5 shadow-2xs">
-                    <button
-                      type="button"
-                      onClick={() => adjustQuantity(row.menuItemId, -1)}
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
-                      aria-label={`Decrease ${row.name}`}
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="w-6 text-center font-mono-receipt text-xs font-bold tabular-nums text-[#1D1D1F]">
-                      {row.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => adjustQuantity(row.menuItemId, 1)}
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
-                      aria-label={`Increase ${row.name}`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="w-[72px] text-right font-mono-receipt text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
-                    {formatMoney(row.unitPricePaise * row.quantity, currency)}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => removeLine(row.menuItemId)}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#86868B] hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
-                    aria-label={`Remove ${row.name}`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+                row={row}
+                currency={currency}
+                onAdjust={adjustQuantity}
+                onRemove={removeLine}
+              />
             ))
           )}
         </div>

@@ -1,6 +1,6 @@
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
-import { withTenantTx } from '../db/rls.js';
+import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
 import { auditLogs, billItems, bills, menuItems, printJobs, restaurants, whatsappMessages } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
 import { computeBillTotals, type DiscountInput, type TaxMode } from '../lib/billing-math.js';
@@ -11,60 +11,62 @@ export const billRoutes = new Hono<AppEnv>();
 
 billRoutes.get('/dashboard', requireTenant, async (c) => {
   const ctx = c.get('tenantCtx')!;
-  const data = await withTenantTx(ctx, async (tx) => {
-    const [restaurant] = await tx
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
+  const [restaurantRows, statsRows, recentBills, lastPrintJobs] = await withTenantReadBatch(
+    ctx,
+    (db) => [
+      db.select().from(restaurants).where(eq(restaurants.id, ctx.tenantId)),
+      db.execute(sql`
+        WITH tenant_tz AS (
+          SELECT coalesce(
+            (SELECT timezone FROM public.restaurants WHERE id = ${ctx.tenantId}),
+            'Asia/Kolkata'
+          ) AS tz
+        ),
+        day_start AS (
+          SELECT (date_trunc('day', now() AT TIME ZONE tenant_tz.tz) AT TIME ZONE tenant_tz.tz) AS utc_start
+          FROM tenant_tz
+        )
+        SELECT
+          count(*) FILTER (
+            WHERE b.status = 'FINALIZED' AND b.finalized_at >= day_start.utc_start
+          )::int AS today_bill_count,
+          coalesce(sum(b.total_paise) FILTER (
+            WHERE b.status = 'FINALIZED' AND b.finalized_at >= day_start.utc_start
+          ), 0)::bigint AS today_sales_paise,
+          count(*) FILTER (WHERE b.status = 'DRAFT')::int AS draft_count
+        FROM public.bills b
+        CROSS JOIN day_start
+        WHERE b.restaurant_id = ${ctx.tenantId}
+      `),
+      db
+        .select()
+        .from(bills)
+        .where(eq(bills.restaurantId, ctx.tenantId))
+        .orderBy(desc(bills.createdAt))
+        .limit(8),
+      db
+        .select()
+        .from(printJobs)
+        .where(eq(printJobs.restaurantId, ctx.tenantId))
+        .orderBy(desc(printJobs.createdAt))
+        .limit(1),
+    ]
+  );
 
-    const tz = restaurant?.timezone || 'Asia/Kolkata';
+  const stats = (statsRows.rows?.[0] || {}) as {
+    today_bill_count?: number;
+    today_sales_paise?: string | number;
+    draft_count?: number;
+  };
 
-    const statsRows = await tx.execute(sql`
-      SELECT
-        count(*) FILTER (
-          WHERE status = 'FINALIZED'
-            AND (finalized_at AT TIME ZONE ${tz})::date = (now() AT TIME ZONE ${tz})::date
-        )::int AS today_bill_count,
-        coalesce(sum(total_paise) FILTER (
-          WHERE status = 'FINALIZED'
-            AND (finalized_at AT TIME ZONE ${tz})::date = (now() AT TIME ZONE ${tz})::date
-        ), 0)::bigint AS today_sales_paise,
-        count(*) FILTER (WHERE status = 'DRAFT')::int AS draft_count
-      FROM public.bills
-      WHERE restaurant_id = ${ctx.tenantId}
-    `);
-
-    const stats = (statsRows.rows?.[0] || {}) as {
-      today_bill_count?: number;
-      today_sales_paise?: string | number;
-      draft_count?: number;
-    };
-
-    const recentBills = await tx
-      .select()
-      .from(bills)
-      .where(eq(bills.restaurantId, ctx.tenantId))
-      .orderBy(desc(bills.createdAt))
-      .limit(8);
-
-    const [lastPrintJob] = await tx
-      .select()
-      .from(printJobs)
-      .where(eq(printJobs.restaurantId, ctx.tenantId))
-      .orderBy(desc(printJobs.createdAt))
-      .limit(1);
-
-    return {
-      todayBillCount: Number(stats.today_bill_count || 0),
-      todaySalesPaise: Number(stats.today_sales_paise || 0),
-      draftCount: Number(stats.draft_count || 0),
-      recentBills,
-      lastPrintJob: lastPrintJob ?? null,
-      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
-    };
+  return c.json({
+    todayBillCount: Number(stats.today_bill_count || 0),
+    todaySalesPaise: Number(stats.today_sales_paise || 0),
+    draftCount: Number(stats.draft_count || 0),
+    recentBills,
+    lastPrintJob: lastPrintJobs[0] ?? null,
+    restaurant: sanitizeRestaurantForRole(restaurantRows[0] ?? null, ctx.role),
   });
-
-  return c.json(data);
 });
 
 billRoutes.get('/bills', requireTenant, async (c) => {
@@ -73,15 +75,11 @@ billRoutes.get('/bills', requireTenant, async (c) => {
   const status = (c.req.query('status') || 'ALL').trim().toUpperCase();
   const from = (c.req.query('from') || '').trim();
   const to = (c.req.query('to') || '').trim();
-  const limit = Math.min(Math.max(Number(c.req.query('limit') || 50), 1), 200);
+  const page = Math.max(Number(c.req.query('page') || 1) || 1, 1);
+  const limit = Math.min(Math.max(Number(c.req.query('limit') || 30) || 30, 1), 100);
+  const offset = (page - 1) * limit;
 
-  const result = await withTenantTx(ctx, async (tx) => {
-    const [restaurant] = await tx
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
-    const tz = restaurant?.timezone || 'Asia/Kolkata';
-
+  const [billRowsRes, countRes] = await withTenantReadBatch(ctx, (db) => {
     const conditions = [eq(bills.restaurantId, ctx.tenantId)];
 
     if (status !== 'ALL' && ['DRAFT', 'FINALIZED', 'CANCELLED'].includes(status)) {
@@ -95,56 +93,53 @@ billRoutes.get('/bills', requireTenant, async (c) => {
 
     if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
       conditions.push(
-        sql`(coalesce(${bills.finalizedAt}, ${bills.createdAt}) AT TIME ZONE ${tz})::date >= ${from}::date`
+        sql`coalesce(${bills.finalizedAt}, ${bills.createdAt}) >= (${from}::date::timestamp AT TIME ZONE coalesce((SELECT timezone FROM public.restaurants WHERE id = ${ctx.tenantId}), 'Asia/Kolkata'))`
       );
     }
 
     if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
       conditions.push(
-        sql`(coalesce(${bills.finalizedAt}, ${bills.createdAt}) AT TIME ZONE ${tz})::date <= ${to}::date`
+        sql`coalesce(${bills.finalizedAt}, ${bills.createdAt}) < ((${to}::date + 1)::timestamp AT TIME ZONE coalesce((SELECT timezone FROM public.restaurants WHERE id = ${ctx.tenantId}), 'Asia/Kolkata'))`
       );
     }
 
-    const rows = await tx
-      .select()
-      .from(bills)
-      .where(and(...conditions))
-      .orderBy(desc(bills.createdAt))
-      .limit(limit);
+    const whereClause = and(...conditions);
 
-    const billIds = rows.map((r) => r.id);
-    const waByBillId = new Map<string, string>();
-    if (billIds.length > 0) {
-      const waRows = await tx
+    return [
+      db
         .select({
-          billId: whatsappMessages.billId,
-          status: whatsappMessages.status,
+          bill: bills,
+          latestWhatsappStatus: sql<string | null>`(
+            SELECT w.status
+            FROM public.whatsapp_messages w
+            WHERE w.restaurant_id = ${bills.restaurantId} AND w.bill_id = ${bills.id}
+            ORDER BY w.created_at DESC
+            LIMIT 1
+          )`,
         })
-        .from(whatsappMessages)
-        .where(
-          and(
-            eq(whatsappMessages.restaurantId, ctx.tenantId),
-            inArray(whatsappMessages.billId, billIds)
-          )
-        )
-        .orderBy(desc(whatsappMessages.createdAt));
-
-      for (const w of waRows) {
-        if (!waByBillId.has(w.billId)) {
-          waByBillId.set(w.billId, w.status);
-        }
-      }
-    }
-
-    return {
-      bills: rows.map((r) => ({
-        ...r,
-        latestWhatsappStatus: waByBillId.get(r.id) ?? null,
-      })),
-    };
+        .from(bills)
+        .where(whereClause)
+        .orderBy(desc(bills.createdAt))
+        .limit(limit)
+        .offset(offset),
+      db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(bills)
+        .where(whereClause),
+    ];
   });
 
-  return c.json(result);
+  const total = Number(countRes[0]?.total || 0);
+  return c.json({
+    bills: billRowsRes.map((r) => ({
+      ...r.bill,
+      latestWhatsappStatus: r.latestWhatsappStatus ?? null,
+    })),
+    page,
+    limit,
+    total,
+    hasMore: offset + billRowsRes.length < total,
+  });
 });
 
 billRoutes.get('/bills/:id', requireTenant, async (c) => {
@@ -154,33 +149,22 @@ billRoutes.get('/bills/:id', requireTenant, async (c) => {
     return c.json({ error: 'Invalid bill ID' }, 400);
   }
 
-  const data = await withTenantTx(ctx, async (tx) => {
-    const [bill] = await tx
+  const [billRows, items, jobs, restaurantRows, waMsgs] = await withTenantReadBatch(ctx, (db) => [
+    db
       .select()
       .from(bills)
-      .where(and(eq(bills.id, id), eq(bills.restaurantId, ctx.tenantId)));
-
-    if (!bill) {
-      return null;
-    }
-
-    const items = await tx
+      .where(and(eq(bills.id, id), eq(bills.restaurantId, ctx.tenantId))),
+    db
       .select()
       .from(billItems)
-      .where(and(eq(billItems.billId, bill.id), eq(billItems.restaurantId, ctx.tenantId)));
-
-    const jobs = await tx
+      .where(and(eq(billItems.billId, id), eq(billItems.restaurantId, ctx.tenantId))),
+    db
       .select()
       .from(printJobs)
-      .where(and(eq(printJobs.billId, bill.id), eq(printJobs.restaurantId, ctx.tenantId)))
-      .orderBy(desc(printJobs.createdAt));
-
-    const [restaurant] = await tx
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
-
-    const waMsgs = await tx
+      .where(and(eq(printJobs.billId, id), eq(printJobs.restaurantId, ctx.tenantId)))
+      .orderBy(desc(printJobs.createdAt)),
+    db.select().from(restaurants).where(eq(restaurants.id, ctx.tenantId)),
+    db
       .select({
         id: whatsappMessages.id,
         billId: whatsappMessages.billId,
@@ -203,24 +187,22 @@ billRoutes.get('/bills/:id', requireTenant, async (c) => {
         updatedAt: whatsappMessages.updatedAt,
       })
       .from(whatsappMessages)
-      .where(
-        and(eq(whatsappMessages.billId, bill.id), eq(whatsappMessages.restaurantId, ctx.tenantId))
-      )
-      .orderBy(desc(whatsappMessages.createdAt));
+      .where(and(eq(whatsappMessages.billId, id), eq(whatsappMessages.restaurantId, ctx.tenantId)))
+      .orderBy(desc(whatsappMessages.createdAt)),
+  ]);
 
-    return {
-      bill,
-      items,
-      printJobs: jobs,
-      whatsappMessages: waMsgs,
-      restaurant: sanitizeRestaurantForRole(restaurant, ctx.role),
-    };
-  });
-
-  if (!data) {
+  const bill = billRows[0];
+  if (!bill) {
     return c.json({ error: 'Bill not found' }, 404);
   }
-  return c.json(data);
+
+  return c.json({
+    bill,
+    items,
+    printJobs: jobs,
+    whatsappMessages: waMsgs,
+    restaurant: sanitizeRestaurantForRole(restaurantRows[0] ?? null, ctx.role),
+  });
 });
 
 billRoutes.post('/bills', requireTenant, async (c) => {
@@ -251,53 +233,63 @@ billRoutes.post('/bills', requireTenant, async (c) => {
   }
 
   const outcome = await withTenantTx(ctx, async (tx) => {
-    // 1. Idempotency replay check BEFORE allocating any bill sequence number
-    if (input.idempotencyKey) {
-      const [existingByKey] = await tx
-        .select()
-        .from(bills)
-        .where(
-          and(
-            eq(bills.restaurantId, ctx.tenantId),
-            eq(bills.idempotencyKey, input.idempotencyKey)
-          )
-        );
+    const targetDraftId = input.billId;
 
-      if (existingByKey) {
-        if (existingByKey.status === 'CANCELLED') {
-          return {
-            error: 'This idempotency key belongs to a cancelled bill',
-            status: 409 as const,
-          };
-        }
-        if (existingByKey.status === 'FINALIZED') {
-          const existingItems = await tx
+    // Pipeline all independent initial reads on the transaction connection
+    const [byKeyRows, draftRows, dbItems, restaurantRows] = await Promise.all([
+      input.idempotencyKey
+        ? tx
             .select()
-            .from(billItems)
-            .where(eq(billItems.billId, existingByKey.id));
-          const [restaurant] = await tx
+            .from(bills)
+            .where(
+              and(
+                eq(bills.restaurantId, ctx.tenantId),
+                eq(bills.idempotencyKey, input.idempotencyKey)
+              )
+            )
+        : Promise.resolve([]),
+      targetDraftId
+        ? tx
             .select()
-            .from(restaurants)
-            .where(eq(restaurants.id, ctx.tenantId));
-          return {
-            bill: existingByKey,
-            items: existingItems,
-            restaurant,
-            idempotentReplay: true,
-            status: 200 as const,
-          };
-        }
+            .from(bills)
+            .where(and(eq(bills.id, targetDraftId), eq(bills.restaurantId, ctx.tenantId)))
+        : Promise.resolve([]),
+      tx
+        .select()
+        .from(menuItems)
+        .where(and(eq(menuItems.restaurantId, ctx.tenantId), inArray(menuItems.id, uniqueIds))),
+      tx.select().from(restaurants).where(eq(restaurants.id, ctx.tenantId)),
+    ]);
+
+    const restaurant = restaurantRows[0];
+
+    // 1. Idempotency replay check BEFORE allocating any bill sequence number
+    const existingByKey = byKeyRows[0];
+    if (existingByKey) {
+      if (existingByKey.status === 'CANCELLED') {
+        return {
+          error: 'This idempotency key belongs to a cancelled bill',
+          status: 409 as const,
+        };
+      }
+      if (existingByKey.status === 'FINALIZED') {
+        const existingItems = await tx
+          .select()
+          .from(billItems)
+          .where(eq(billItems.billId, existingByKey.id));
+        return {
+          bill: existingByKey,
+          items: existingItems,
+          restaurant,
+          idempotentReplay: true,
+          status: 200 as const,
+        };
       }
     }
 
     // 2. If editing or finalizing an existing draft, verify it is still DRAFT
-    let targetDraftId = input.billId;
     if (targetDraftId) {
-      const [existingBill] = await tx
-        .select()
-        .from(bills)
-        .where(and(eq(bills.id, targetDraftId), eq(bills.restaurantId, ctx.tenantId)));
-
+      const existingBill = draftRows[0];
       if (!existingBill) {
         return { error: 'Draft bill not found', status: 404 as const };
       }
@@ -309,12 +301,7 @@ billRoutes.post('/bills', requireTenant, async (c) => {
       }
     }
 
-    // 3. Load authoritative menu item prices & availability from Neon
-    const dbItems = await tx
-      .select()
-      .from(menuItems)
-      .where(and(eq(menuItems.restaurantId, ctx.tenantId), inArray(menuItems.id, uniqueIds)));
-
+    // 3. Validate authoritative menu item prices & availability from Neon
     const itemMap = new Map(dbItems.map((m) => [m.id, m]));
     const authoritativeLines = [];
 
@@ -339,12 +326,6 @@ billRoutes.post('/bills', requireTenant, async (c) => {
         quantity: qtyByItemId.get(itemId)!,
       });
     }
-
-    // 4. Load authoritative restaurant tax/discount configuration
-    const [restaurant] = await tx
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, ctx.tenantId));
 
     if (!restaurant) {
       return { error: 'Restaurant record not found', status: 404 as const };
@@ -432,7 +413,7 @@ billRoutes.post('/bills', requireTenant, async (c) => {
       savedBill = insertedDraft;
     }
 
-    const insertedItems = await tx
+    const itemInsertPromise = tx
       .insert(billItems)
       .values(
         computed.lines.map((line) => ({
@@ -449,9 +430,10 @@ billRoutes.post('/bills', requireTenant, async (c) => {
       .returning();
 
     if (input.action === 'FINALIZE') {
-      const allocRes = await tx.execute(
-        sql`SELECT public.allocate_next_bill_number(${ctx.tenantId}) AS bill_number`
-      );
+      const [insertedItems, allocRes] = await Promise.all([
+        itemInsertPromise,
+        tx.execute(sql`SELECT public.allocate_next_bill_number(${ctx.tenantId}) AS bill_number`),
+      ]);
       const billNumber = String(
         (allocRes.rows?.[0] as { bill_number?: string } | undefined)?.bill_number || ''
       );
@@ -492,6 +474,8 @@ billRoutes.post('/bills', requireTenant, async (c) => {
         status: 201 as const,
       };
     }
+
+    const insertedItems = await itemInsertPromise;
 
     return {
       bill: savedBill,

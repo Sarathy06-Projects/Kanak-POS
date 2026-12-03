@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, Printer, XCircle, Eye, Trash2, FileEdit } from 'lucide-react';
+import { Search, Printer, XCircle, Eye, Trash2, FileEdit, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
@@ -17,6 +17,8 @@ import { ReceiptTemplate } from '../components/ReceiptTemplate';
 import { AppleSegmented } from '../components/AppleControls';
 import { WhatsappReceiptSender } from '../components/WhatsappReceiptSender';
 
+const PAGE_SIZE = 30;
+
 export function HistoryPage() {
   const { restaurant, effectiveRole, printReceipt } = useAuth();
   const { showToast } = useToast();
@@ -24,8 +26,12 @@ export function HistoryPage() {
   const [searchParams] = useSearchParams();
 
   const [bills, setBills] = useState<Bill[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalBills, setTotalBills] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'FINALIZED' | 'DRAFT' | 'CANCELLED'>(
     (['ALL', 'FINALIZED', 'DRAFT', 'CANCELLED'].includes(searchParams.get('status') || '')
       ? searchParams.get('status')
@@ -33,6 +39,12 @@ export function HistoryPage() {
   );
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(min-width: 768px)').matches
+      : true
+  );
+  const requestSeqRef = useRef(0);
 
   const [selectedDetail, setSelectedDetail] = useState<{
     bill: Bill;
@@ -41,56 +53,83 @@ export function HistoryPage() {
     whatsappMessages?: WhatsappMessageRecord[];
     restaurant: Restaurant;
   } | null>(null);
-  const [waConnected, setWaConnected] = useState(false);
-  const [waMaskedNumber, setWaMaskedNumber] = useState<string | null>(null);
+  const initialWaCache = api.peekWhatsappStatus();
+  const [waConnected, setWaConnected] = useState(Boolean(initialWaCache?.value.connected));
+  const [waMaskedNumber, setWaMaskedNumber] = useState<string | null>(
+    initialWaCache?.value.activeNumber?.maskedNumber || null
+  );
   const [cancelReason, setCancelReason] = useState('');
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
   const tz = restaurant?.timezone || 'Asia/Kolkata';
 
-  const loadBills = async () => {
-    setLoading(true);
-    try {
-      const res = await api.listBills({
-        search: search.trim() || undefined,
-        status: statusFilter,
-        from: fromDate || undefined,
-        to: toDate || undefined,
-      });
-      setBills(res.bills);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load bill history', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    loadBills();
-  }, [statusFilter, fromDate, toDate]);
-
-  useEffect(() => {
-    api
-      .getWhatsappStatus()
-      .then((wa) => {
-        setWaConnected(wa.connected);
-        setWaMaskedNumber(wa.activeNumber?.maskedNumber || null);
-      })
-      .catch(() => {
-        // Optional feature
-      });
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setPage(1);
+      setDebouncedSearch(search.trim());
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const loadBills = useCallback(
+    async (targetPage = page, searchTerm = debouncedSearch) => {
+      const seq = ++requestSeqRef.current;
+      setLoading(true);
+      try {
+        const res = await api.listBills({
+          search: searchTerm || undefined,
+          status: statusFilter,
+          from: fromDate || undefined,
+          to: toDate || undefined,
+          page: targetPage,
+          limit: PAGE_SIZE,
+        });
+        if (seq !== requestSeqRef.current) return;
+        setBills(res.bills);
+        setTotalBills(res.total);
+        setHasMore(res.hasMore);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        showToast(err instanceof Error ? err.message : 'Failed to load bill history', 'error');
+      } finally {
+        if (seq === requestSeqRef.current) setLoading(false);
+      }
+    },
+    [page, debouncedSearch, statusFilter, fromDate, toDate, showToast]
+  );
+
+  useEffect(() => {
+    loadBills(page, debouncedSearch);
+  }, [page, debouncedSearch, statusFilter, fromDate, toDate, loadBills]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadBills();
+    const trimmed = search.trim();
+    setPage(1);
+    setDebouncedSearch(trimmed);
+    loadBills(1, trimmed);
   };
 
   const openDetail = async (billId: string) => {
     try {
-      const res = await api.getBill(billId);
+      const [res, waRes] = await Promise.all([
+        api.getBill(billId),
+        api.getWhatsappStatus().catch(() => null),
+      ]);
       setSelectedDetail(res);
+      if (waRes) {
+        setWaConnected(waRes.connected);
+        setWaMaskedNumber(waRes.activeNumber?.maskedNumber || null);
+      }
       setShowCancelForm(false);
       setCancelReason('');
     } catch (err) {
@@ -163,7 +202,10 @@ export function HistoryPage() {
           <AppleSegmented
             size="sm"
             value={statusFilter}
-            onChange={setStatusFilter}
+            onChange={(val) => {
+              setPage(1);
+              setStatusFilter(val);
+            }}
             fullWidth
             options={[
               { value: 'ALL', label: 'All' },
@@ -177,14 +219,20 @@ export function HistoryPage() {
             <input
               type="date"
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setFromDate(e.target.value);
+              }}
               aria-label="From date"
               className="h-9 w-full rounded-xl border border-black/[0.1] bg-[#F5F5F7] px-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#0071E3] focus:bg-white focus:outline-none sm:w-auto"
             />
             <input
               type="date"
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setToDate(e.target.value);
+              }}
               aria-label="To date"
               className="h-9 w-full rounded-xl border border-black/[0.1] bg-[#F5F5F7] px-2.5 text-xs font-medium text-[#1D1D1F] focus:border-[#0071E3] focus:bg-white focus:outline-none sm:w-auto"
             />
@@ -205,8 +253,8 @@ export function HistoryPage() {
           </div>
         ) : (
           <>
-            {/* Mobile Card List */}
-            <div className="divide-y divide-black/[0.05] md:hidden">
+            {!isDesktop ? (
+            <div className="divide-y divide-black/[0.05]">
               {bills.map((bill) => (
                 <div key={bill.id} className="space-y-2.5 p-4">
                   <div className="flex items-start justify-between gap-2">
@@ -276,9 +324,8 @@ export function HistoryPage() {
                 </div>
               ))}
             </div>
-
-            {/* Desktop / Tablet Table */}
-            <div className="hidden overflow-x-auto md:block">
+            ) : (
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-black/[0.06] bg-[#F5F5F7]/70 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
                   <tr>
@@ -360,6 +407,40 @@ export function HistoryPage() {
                 </tbody>
               </table>
             </div>
+            )}
+
+            {totalBills > 0 && (
+              <div className="flex flex-col items-center justify-between gap-2 border-t border-black/[0.06] px-5 py-3 text-xs text-[#6E6E73] sm:flex-row">
+                <div>
+                  Showing{' '}
+                  <span className="font-semibold text-[#1D1D1F]">
+                    {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + bills.length}
+                  </span>{' '}
+                  of <span className="font-semibold text-[#1D1D1F]">{totalBills}</span> bills
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={page <= 1 || loading}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="apple-btn-secondary min-h-8 rounded-full px-3 text-xs disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Previous
+                  </button>
+                  <span className="px-1 font-medium text-[#1D1D1F]">Page {page}</span>
+                  <button
+                    type="button"
+                    disabled={!hasMore || loading}
+                    onClick={() => setPage((p) => p + 1)}
+                    className="apple-btn-secondary min-h-8 rounded-full px-3 text-xs disabled:opacity-40"
+                  >
+                    Next
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>

@@ -14,6 +14,28 @@ export const authClient = createAuthClient(neonAuthUrl, {
   }),
 });
 
+const AUTH_SESSION_HINT_KEY = 'kanak.hasSession';
+
+export function hasAuthSessionHint(): boolean {
+  try {
+    return localStorage.getItem(AUTH_SESSION_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setAuthSessionHint(active: boolean) {
+  try {
+    if (active) {
+      localStorage.setItem(AUTH_SESSION_HINT_KEY, '1');
+    } else {
+      localStorage.removeItem(AUTH_SESSION_HINT_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 let fallbackToken: string | null = null;
 let cachedJwt: { token: string; expMs: number } | null = null;
 let inFlightTokenPromise: Promise<string | null> | null = null;
@@ -39,6 +61,7 @@ function storeJwtInMemory(jwt: string) {
     token: jwt,
     expMs: decodeJwtExpMs(jwt),
   };
+  setAuthSessionHint(true);
 }
 
 export function setFallbackSessionToken(token: string | null) {
@@ -197,6 +220,7 @@ async function fetchFreshJwt(forceRefresh: boolean): Promise<string | null> {
     const session = res?.data?.session;
     if (!session) {
       setFallbackSessionToken(null);
+      setAuthSessionHint(false);
       return null;
     }
 

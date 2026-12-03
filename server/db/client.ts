@@ -56,6 +56,15 @@ export function getAdminHttpDb() {
   return drizzleHttp(neon(getAdminConnectionString()), { schema });
 }
 
+/**
+ * Stateless HTTP client bound to the restricted non-BYPASSRLS `restaurantos_app` role.
+ * Supports single-round-trip RLS transactions via `db.batch([...])`.
+ */
+export function getAppHttpDb() {
+  const authUrl = process.env.DATABASE_AUTHENTICATED_URL;
+  return authUrl ? drizzleHttp(neon(authUrl), { schema }) : getAdminHttpDb();
+}
+
 export function getAdminDb() {
   return drizzle(getAdminPool(), { schema });
 }

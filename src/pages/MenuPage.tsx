@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   Search,
@@ -17,18 +17,100 @@ import type { Category, MenuItem } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
 
+const MenuItemRow = memo(function MenuItemRow({
+  item,
+  categoryName,
+  currency,
+  onToggleAvailability,
+  onEdit,
+  onDelete,
+}: {
+  item: MenuItem;
+  categoryName: string;
+  currency: string;
+  onToggleAvailability: (item: MenuItem, nextState: boolean) => void;
+  onEdit: (item: MenuItem) => void;
+  onDelete: (item: MenuItem) => void;
+}) {
+  return (
+    <div className="menu-tile-card flex flex-col justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#F5F5F7]/65 sm:flex-row sm:items-center">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`text-[14.5px] font-semibold tracking-[-0.01em] ${
+              item.isAvailable ? 'text-[#1D1D1F]' : 'text-[#86868B] line-through'
+            }`}
+          >
+            {item.name}
+          </span>
+          <span className="rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6E73]">
+            {categoryName}
+          </span>
+          {!item.isAvailable && (
+            <span className="rounded-full bg-[#FF3B30]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#C41E15]">
+              Out of Stock
+            </span>
+          )}
+        </div>
+        {item.description && (
+          <p className="mt-0.5 truncate text-xs text-[#6E6E73]">{item.description}</p>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-4 sm:justify-end">
+        <span className="font-mono-receipt text-[14.5px] font-semibold tabular-nums text-[#1D1D1F]">
+          {formatMoney(item.pricePaise, currency)}
+        </span>
+
+        <div className="flex items-center gap-2">
+          <AppleSwitch
+            checked={item.isAvailable}
+            onChange={(next) => onToggleAvailability(item, next)}
+            label={`Toggle availability for ${item.name}`}
+          />
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onEdit(item)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6E6E73] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F]"
+            aria-label={`Edit ${item.name}`}
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onDelete(item)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[#FF3B30] transition-colors hover:bg-[#FF3B30]/10"
+            aria-label={`Delete ${item.name}`}
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export function MenuPage() {
   const { restaurant } = useAuth();
   const { showToast } = useToast();
   const currency = restaurant?.currency || 'INR';
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [items, setItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialMenuCache = api.peekMenu();
+  const [categories, setCategories] = useState<Category[]>(
+    () => initialMenuCache?.value.categories ?? []
+  );
+  const [items, setItems] = useState<MenuItem[]>(() => initialMenuCache?.value.items ?? []);
+  const [loading, setLoading] = useState(!initialMenuCache);
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('ALL');
   const [availabilityFilter, setAvailabilityFilter] = useState<'ALL' | 'AVAILABLE' | 'UNAVAILABLE'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [displayLimit, setDisplayLimit] = useState(60);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -48,29 +130,43 @@ export function MenuPage() {
   const [itemImageUrl, setItemImageUrl] = useState('');
   const [savingItem, setSavingItem] = useState(false);
 
-  const loadMenu = async () => {
+  const loadMenu = async (force = false) => {
     try {
-      const res = await api.getMenu();
+      const res = await api.getMenu(force);
       setCategories(res.categories);
       setItems(res.items);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load menu', 'error');
+      if (!items.length) {
+        showToast(err instanceof Error ? err.message : 'Failed to load menu', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadMenu();
+    loadMenu(Boolean(initialMenuCache?.isStale));
   }, []);
+
+  useEffect(() => {
+    setDisplayLimit(60);
+  }, [selectedCategoryId, availabilityFilter, deferredSearchQuery]);
 
   const categoryNameMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
     [categories]
   );
 
+  const categoryItemCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      counts.set(item.categoryId, (counts.get(item.categoryId) || 0) + 1);
+    }
+    return counts;
+  }, [items]);
+
   const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (selectedCategoryId !== 'ALL' && item.categoryId !== selectedCategoryId) return false;
       if (availabilityFilter === 'AVAILABLE' && !item.isAvailable) return false;
@@ -78,7 +174,15 @@ export function MenuPage() {
       if (q && !item.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [items, selectedCategoryId, availabilityFilter, searchQuery]);
+  }, [items, selectedCategoryId, availabilityFilter, deferredSearchQuery]);
+
+  const renderedItems = useMemo(
+    () =>
+      deferredSearchQuery.trim()
+        ? filteredItems
+        : filteredItems.slice(0, displayLimit),
+    [filteredItems, deferredSearchQuery, displayLimit]
+  );
 
   const openNewCategoryModal = () => {
     setEditingCat(null);
@@ -157,7 +261,7 @@ export function MenuPage() {
     setItemModalOpen(true);
   };
 
-  const openEditItemModal = (item: MenuItem) => {
+  const openEditItemModal = useCallback((item: MenuItem) => {
     setEditingItem(item);
     setItemCategoryId(item.categoryId);
     setItemName(item.name);
@@ -166,7 +270,7 @@ export function MenuPage() {
     setItemDescription(item.description || '');
     setItemImageUrl(item.imageUrl || '');
     setItemModalOpen(true);
-  };
+  }, []);
 
   const handleSaveItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,14 +285,17 @@ export function MenuPage() {
         imageUrl: itemImageUrl,
       };
       if (editingItem) {
-        await api.updateMenuItem(editingItem.id, payload);
+        const res = await api.updateMenuItem(editingItem.id, payload);
+        setItems((prev) => prev.map((it) => (it.id === res.item.id ? res.item : it)));
         showToast('Menu item updated', 'success');
       } else {
-        await api.createMenuItem(payload);
+        const res = await api.createMenuItem(payload);
+        setItems((prev) =>
+          [...prev, res.item].sort((a, b) => a.name.localeCompare(b.name))
+        );
         showToast('Menu item added', 'success');
       }
       setItemModalOpen(false);
-      await loadMenu();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save menu item', 'error');
     } finally {
@@ -196,35 +303,41 @@ export function MenuPage() {
     }
   };
 
-  const handleToggleAvailability = async (item: MenuItem, nextState: boolean) => {
-    try {
-      const res = await api.toggleMenuItemAvailability(item.id, nextState);
-      setItems((prev) => prev.map((it) => (it.id === item.id ? res.item : it)));
-      showToast(
-        `${res.item.name} marked ${res.item.isAvailable ? 'Available' : 'Unavailable'}`,
-        'success'
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update availability', 'error');
-    }
-  };
+  const handleToggleAvailability = useCallback(
+    async (item: MenuItem, nextState: boolean) => {
+      try {
+        const res = await api.toggleMenuItemAvailability(item.id, nextState);
+        setItems((prev) => prev.map((it) => (it.id === item.id ? res.item : it)));
+        showToast(
+          `${res.item.name} marked ${res.item.isAvailable ? 'Available' : 'Unavailable'}`,
+          'success'
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to update availability', 'error');
+      }
+    },
+    [showToast]
+  );
 
-  const handleDeleteItem = async (item: MenuItem) => {
-    if (
-      !window.confirm(
-        `Delete "${item.name}"? Any existing finalized bills will keep their historical snapshot.`
-      )
-    ) {
-      return;
-    }
-    try {
-      await api.deleteMenuItem(item.id);
-      showToast('Menu item deleted', 'success');
-      await loadMenu();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to delete item', 'error');
-    }
-  };
+  const handleDeleteItem = useCallback(
+    async (item: MenuItem) => {
+      if (
+        !window.confirm(
+          `Delete "${item.name}"? Any existing finalized bills will keep their historical snapshot.`
+        )
+      ) {
+        return;
+      }
+      try {
+        await api.deleteMenuItem(item.id);
+        setItems((prev) => prev.filter((it) => it.id !== item.id));
+        showToast('Menu item deleted', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to delete item', 'error');
+      }
+    },
+    [showToast]
+  );
 
   return (
     <div className="space-y-6">
@@ -316,7 +429,7 @@ export function MenuPage() {
           ) : (
             <div className="space-y-1.5">
               {categories.map((cat, idx) => {
-                const countInCat = items.filter((i) => i.categoryId === cat.id).length;
+                const countInCat = categoryItemCounts.get(cat.id) || 0;
                 const selected = selectedCategoryId === cat.id;
                 return (
                   <div
@@ -436,71 +549,32 @@ export function MenuPage() {
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-black/[0.05]">
-              {filteredItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-col justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-[#F5F5F7]/65 sm:flex-row sm:items-center"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`text-[14.5px] font-semibold tracking-[-0.01em] ${
-                          item.isAvailable ? 'text-[#1D1D1F]' : 'text-[#86868B] line-through'
-                        }`}
-                      >
-                        {item.name}
-                      </span>
-                      <span className="rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-medium text-[#6E6E73]">
-                        {categoryNameMap.get(item.categoryId) || 'Uncategorized'}
-                      </span>
-                      {!item.isAvailable && (
-                        <span className="rounded-full bg-[#FF3B30]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#C41E15]">
-                          Out of Stock
-                        </span>
-                      )}
-                    </div>
-                    {item.description && (
-                      <p className="mt-0.5 truncate text-xs text-[#6E6E73]">{item.description}</p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 sm:justify-end">
-                    <span className="font-mono-receipt text-[14.5px] font-semibold tabular-nums text-[#1D1D1F]">
-                      {formatMoney(item.pricePaise, currency)}
-                    </span>
-
-                    <div className="flex items-center gap-2">
-                      <AppleSwitch
-                        checked={item.isAvailable}
-                        onChange={(next) => handleToggleAvailability(item, next)}
-                        label={`Toggle availability for ${item.name}`}
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditItemModal(item)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#6E6E73] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F]"
-                        aria-label={`Edit ${item.name}`}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteItem(item)}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-[#FF3B30] transition-colors hover:bg-[#FF3B30]/10"
-                        aria-label={`Delete ${item.name}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
+            <>
+              <div className="divide-y divide-black/[0.05]">
+                {renderedItems.map((item) => (
+                  <MenuItemRow
+                    key={item.id}
+                    item={item}
+                    categoryName={categoryNameMap.get(item.categoryId) || 'Uncategorized'}
+                    currency={currency}
+                    onToggleAvailability={handleToggleAvailability}
+                    onEdit={openEditItemModal}
+                    onDelete={handleDeleteItem}
+                  />
+                ))}
+              </div>
+              {renderedItems.length < filteredItems.length && (
+                <div className="border-t border-black/[0.05] px-5 py-3 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setDisplayLimit((prev) => prev + 100)}
+                    className="apple-btn-secondary min-h-9 rounded-full px-5 text-xs"
+                  >
+                    Show more ({filteredItems.length - renderedItems.length} remaining)
+                  </button>
                 </div>
-              ))}
-            </div>
+              )}
+            </>
           )}
         </section>
       </div>

@@ -28,7 +28,10 @@ export function PricingPage() {
   const [selectedPlan, setSelectedPlan] = useState<PlanCode | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => crypto.randomUUID());
 
-  const [activeSub, setActiveSub] = useState<TenantSubscription | null>(null);
+  const initialSubCache = user && restaurant ? api.peekSubscription() : null;
+  const [activeSub, setActiveSub] = useState<TenantSubscription | null>(
+    initialSubCache?.value.activeSubscription ?? null
+  );
   const [loadingSub, setLoadingSub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmedSub, setConfirmedSub] = useState<TenantSubscription | null>(null);
@@ -46,10 +49,15 @@ export function PricingPage() {
       return;
     }
 
+    const cached = api.peekSubscription();
+    if (cached) {
+      setActiveSub(cached.value.activeSubscription);
+    }
+
     let cancelled = false;
-    setLoadingSub(true);
+    setLoadingSub(!cached);
     api
-      .getCurrentSubscription()
+      .getCurrentSubscription(Boolean(cached?.isStale))
       .then((res) => {
         if (!cancelled) setActiveSub(res.activeSubscription);
       })

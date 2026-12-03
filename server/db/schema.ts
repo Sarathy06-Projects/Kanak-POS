@@ -239,6 +239,11 @@ export const bills = pgTable(
       .on(table.restaurantId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
     index('bills_restaurant_created_idx').on(table.restaurantId, table.createdAt),
+    index('bills_restaurant_status_finalized_idx').on(
+      table.restaurantId,
+      table.status,
+      table.finalizedAt
+    ),
     pgPolicy('bills_tenant_select', {
       for: 'select',
       to: appRole,
@@ -321,6 +326,7 @@ export const printJobs = pgTable(
   },
   (table) => [
     index('print_jobs_restaurant_bill_idx').on(table.restaurantId, table.billId),
+    index('print_jobs_restaurant_created_idx').on(table.restaurantId, table.createdAt),
     pgPolicy('print_jobs_tenant_all', {
       for: 'all',
       to: appRole,
@@ -389,6 +395,7 @@ export const tenantSubscriptions = pgTable(
       table.idempotencyKey
     ),
     index('tenant_subscriptions_restaurant_idx').on(table.restaurantId, table.createdAt),
+    index('tenant_subscriptions_restaurant_status_idx').on(table.restaurantId, table.status),
     pgPolicy('subscriptions_tenant_select', {
       for: 'select',
       to: appRole,
@@ -619,6 +626,12 @@ export const whatsappMessages = pgTable(
       .on(table.metaMessageId)
       .where(sql`${table.metaMessageId} IS NOT NULL`),
     index('whatsapp_messages_bill_idx').on(table.restaurantId, table.billId),
+    index('whatsapp_messages_restaurant_bill_created_idx').on(
+      table.restaurantId,
+      table.billId,
+      table.createdAt
+    ),
+    index('whatsapp_messages_restaurant_created_idx').on(table.restaurantId, table.createdAt),
     pgPolicy('whatsapp_messages_tenant_all', {
       for: 'all',
       to: appRole,

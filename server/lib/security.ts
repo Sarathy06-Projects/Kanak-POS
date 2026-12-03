@@ -8,6 +8,7 @@ const BASE_ALLOWED_ORIGINS = [
   'http://localhost:4010',
   'http://127.0.0.1:4010',
   'https://kanak-eta.vercel.app',
+  'https://kanakpos.resonance.org.in',
 ];
 
 function normalizeOrigin(raw: string | undefined | null): string | null {

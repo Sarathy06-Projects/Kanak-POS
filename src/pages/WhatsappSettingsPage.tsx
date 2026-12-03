@@ -90,8 +90,11 @@ export function WhatsappSettingsPage() {
   const tz = restaurant?.timezone || 'Asia/Kolkata';
   const currency = restaurant?.currency || 'INR';
 
-  const [statusData, setStatusData] = useState<WhatsappStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialWaCache = api.peekWhatsappStatus();
+  const [statusData, setStatusData] = useState<WhatsappStatusResponse | null>(
+    initialWaCache?.value ?? null
+  );
+  const [loading, setLoading] = useState(!initialWaCache);
   const [connecting, setConnecting] = useState(false);
   const [syncingTemplates, setSyncingTemplates] = useState(false);
   const [updatingPref, setUpdatingPref] = useState(false);
@@ -105,20 +108,22 @@ export function WhatsappSettingsPage() {
   const [sandboxBusinessName, setSandboxBusinessName] = useState(restaurant?.name || '');
   const [sandboxDisplayNumber, setSandboxDisplayNumber] = useState(restaurant?.phone || '');
 
-  const loadStatus = async () => {
-    setLoading(true);
+  const loadStatus = async (force = false) => {
+    if (!statusData) setLoading(true);
     try {
-      const res = await api.getWhatsappStatus();
+      const res = await api.getWhatsappStatus(force);
       setStatusData(res);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load WhatsApp status', 'error');
+      if (!statusData) {
+        showToast(err instanceof Error ? err.message : 'Failed to load WhatsApp status', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadStatus();
+    loadStatus(Boolean(initialWaCache?.isStale));
   }, []);
 
   useEffect(() => {
@@ -333,7 +338,7 @@ export function WhatsappSettingsPage() {
 
         <button
           type="button"
-          onClick={loadStatus}
+          onClick={() => loadStatus(true)}
           disabled={loading}
           className="apple-btn-secondary shrink-0 px-4 text-xs"
         >

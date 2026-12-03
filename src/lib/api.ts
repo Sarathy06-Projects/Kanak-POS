@@ -1,4 +1,9 @@
 import { getActiveSessionToken, setFallbackSessionToken } from './auth';
+import {
+  fetchWithTenantCache,
+  invalidateTenantCache,
+  peekTenantCache,
+} from './tenant-cache';
 import type {
   Bill,
   BillItem,
@@ -122,12 +127,25 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  getProfile: () =>
-    apiRequest<{ restaurant: Restaurant; members: TenantMember[]; role: 'OWNER' | 'CASHIER' }>(
-      '/restaurant/profile'
+  peekProfile: () =>
+    peekTenantCache<{ restaurant: Restaurant; members: TenantMember[]; role: 'OWNER' | 'CASHIER' }>(
+      getStoredTenantId(),
+      'profile'
     ),
 
-  updateProfile: (data: {
+  getProfile: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'profile',
+      120_000,
+      () =>
+        apiRequest<{ restaurant: Restaurant; members: TenantMember[]; role: 'OWNER' | 'CASHIER' }>(
+          '/restaurant/profile'
+        ),
+      forceRefresh
+    ),
+
+  updateProfile: async (data: {
     name: string;
     address?: string;
     phone?: string;
@@ -143,86 +161,134 @@ export const api = {
     roundToNearestRupee: boolean;
     receiptFooter: string;
     billPrefix: string;
-  }) =>
-    apiRequest<{ restaurant: Restaurant }>('/restaurant/profile', {
+  }) => {
+    const res = await apiRequest<{ restaurant: Restaurant }>('/restaurant/profile', {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
 
-  updateCashierCode: (data: { enabled?: boolean; regenerate?: boolean }) =>
-    apiRequest<{ restaurant: Restaurant }>('/restaurant/cashier-code', {
+  updateCashierCode: async (data: { enabled?: boolean; regenerate?: boolean }) => {
+    const res = await apiRequest<{ restaurant: Restaurant }>('/restaurant/cashier-code', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile');
+    return res;
+  },
 
-  revokeMember: (membershipId: string) =>
-    apiRequest<{ member: TenantMember }>(`/restaurant/members/${membershipId}`, {
+  revokeMember: async (membershipId: string) => {
+    const res = await apiRequest<{ member: TenantMember }>(`/restaurant/members/${membershipId}`, {
       method: 'DELETE',
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile');
+    return res;
+  },
 
-  updatePrinterSettings: (data: {
+  updatePrinterSettings: async (data: {
     receiptPaperWidth: PaperWidth;
     receiptMarginMm: number;
     receiptAlignment: ReceiptAlignment;
     printerRoute: PrinterRoute;
     printerName: string;
     receiptFooter: string;
-  }) =>
-    apiRequest<{ restaurant: Restaurant }>('/restaurant/printer', {
+  }) => {
+    const res = await apiRequest<{ restaurant: Restaurant }>('/restaurant/printer', {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard', 'prints');
+    return res;
+  },
 
-  uploadLogo: (file: File) => {
+  uploadLogo: async (file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return apiRequest<{ logoUrl: string; restaurant: Restaurant }>('/assets/logo', {
+    const res = await apiRequest<{ logoUrl: string; restaurant: Restaurant }>('/assets/logo', {
       method: 'POST',
       body: form,
     });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
   },
 
-  getDashboard: () => apiRequest<DashboardData>('/dashboard'),
+  peekDashboard: () => peekTenantCache<DashboardData>(getStoredTenantId(), 'dashboard'),
 
-  getMenu: () => apiRequest<{ categories: Category[]; items: MenuItem[] }>('/menu'),
+  getDashboard: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'dashboard',
+      45_000,
+      () => apiRequest<DashboardData>('/dashboard'),
+      forceRefresh
+    ),
 
-  createCategory: (data: { name: string; isActive?: boolean }) =>
-    apiRequest<{ category: Category }>('/categories', {
+  peekMenu: () =>
+    peekTenantCache<{ categories: Category[]; items: MenuItem[] }>(getStoredTenantId(), 'menu'),
+
+  getMenu: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'menu',
+      300_000,
+      () => apiRequest<{ categories: Category[]; items: MenuItem[] }>('/menu'),
+      forceRefresh
+    ),
+
+  createCategory: async (data: { name: string; isActive?: boolean }) => {
+    const res = await apiRequest<{ category: Category }>('/categories', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  updateCategory: (id: string, data: { name: string; isActive: boolean }) =>
-    apiRequest<{ category: Category }>(`/categories/${id}`, {
+  updateCategory: async (id: string, data: { name: string; isActive: boolean }) => {
+    const res = await apiRequest<{ category: Category }>(`/categories/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  reorderCategories: (orderedIds: string[]) =>
-    apiRequest<{ categories: Category[] }>('/categories/reorder', {
+  reorderCategories: async (orderedIds: string[]) => {
+    const res = await apiRequest<{ categories: Category[] }>('/categories/reorder', {
       method: 'POST',
       body: JSON.stringify({ orderedIds }),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  deleteCategory: (id: string) =>
-    apiRequest<{ deleted: Category }>(`/categories/${id}`, {
+  deleteCategory: async (id: string) => {
+    const res = await apiRequest<{ deleted: Category }>(`/categories/${id}`, {
       method: 'DELETE',
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  createMenuItem: (data: {
+  createMenuItem: async (data: {
     categoryId: string;
     name: string;
     price: string;
     isAvailable: boolean;
     description?: string;
     imageUrl?: string;
-  }) =>
-    apiRequest<{ item: MenuItem }>('/menu-items', {
+  }) => {
+    const res = await apiRequest<{ item: MenuItem }>('/menu-items', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  updateMenuItem: (
+  updateMenuItem: async (
     id: string,
     data: {
       categoryId: string;
@@ -232,24 +298,33 @@ export const api = {
       description?: string;
       imageUrl?: string;
     }
-  ) =>
-    apiRequest<{ item: MenuItem }>(`/menu-items/${id}`, {
+  ) => {
+    const res = await apiRequest<{ item: MenuItem }>(`/menu-items/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  toggleMenuItemAvailability: (id: string, isAvailable: boolean) =>
-    apiRequest<{ item: MenuItem }>(`/menu-items/${id}/availability`, {
+  toggleMenuItemAvailability: async (id: string, isAvailable: boolean) => {
+    const res = await apiRequest<{ item: MenuItem }>(`/menu-items/${id}/availability`, {
       method: 'PATCH',
       body: JSON.stringify({ isAvailable }),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  deleteMenuItem: (id: string) =>
-    apiRequest<{ deleted: MenuItem }>(`/menu-items/${id}`, {
+  deleteMenuItem: async (id: string) => {
+    const res = await apiRequest<{ deleted: MenuItem }>(`/menu-items/${id}`, {
       method: 'DELETE',
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'menu');
+    return res;
+  },
 
-  saveOrFinalizeBill: (data: {
+  saveOrFinalizeBill: async (data: {
     action: 'DRAFT' | 'FINALIZE';
     billId?: string;
     idempotencyKey?: string;
@@ -261,8 +336,8 @@ export const api = {
     paymentMethod: PaymentMethod;
     customerName?: string;
     billNote?: string;
-  }) =>
-    apiRequest<{
+  }) => {
+    const res = await apiRequest<{
       bill: Bill;
       items: BillItem[];
       restaurant: Restaurant;
@@ -270,16 +345,34 @@ export const api = {
     }>('/bills', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'dashboard');
+    return res;
+  },
 
-  listBills: (params?: { search?: string; status?: string; from?: string; to?: string }) => {
+  listBills: (params?: {
+    search?: string;
+    status?: string;
+    from?: string;
+    to?: string;
+    page?: number;
+    limit?: number;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.status) qs.set('status', params.status);
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
     const query = qs.toString();
-    return apiRequest<{ bills: Bill[] }>(`/bills${query ? `?${query}` : ''}`);
+    return apiRequest<{
+      bills: Bill[];
+      page: number;
+      limit: number;
+      total: number;
+      hasMore: boolean;
+    }>(`/bills${query ? `?${query}` : ''}`);
   },
 
   getBill: (id: string) =>
@@ -291,47 +384,81 @@ export const api = {
       restaurant: Restaurant;
     }>(`/bills/${id}`),
 
-  cancelBill: (id: string, reason: string) =>
-    apiRequest<{ bill: Bill }>(`/bills/${id}/cancel`, {
+  cancelBill: async (id: string, reason: string) => {
+    const res = await apiRequest<{ bill: Bill }>(`/bills/${id}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ reason }),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'dashboard');
+    return res;
+  },
 
-  deleteDraftBill: (id: string) =>
-    apiRequest<{ deletedId: string }>(`/bills/${id}`, {
+  deleteDraftBill: async (id: string) => {
+    const res = await apiRequest<{ deletedId: string }>(`/bills/${id}`, {
       method: 'DELETE',
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'dashboard');
+    return res;
+  },
 
-  listPrintJobs: () => apiRequest<{ printJobs: PrintJob[] }>('/prints'),
+  peekPrintJobs: () => peekTenantCache<{ printJobs: PrintJob[] }>(getStoredTenantId(), 'prints'),
 
-  recordPrintJob: (data: {
+  listPrintJobs: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'prints',
+      60_000,
+      () => apiRequest<{ printJobs: PrintJob[] }>('/prints'),
+      forceRefresh
+    ),
+
+  recordPrintJob: async (data: {
     billId?: string | null;
     jobType: 'INITIAL' | 'REPRINT' | 'TEST';
     printerRoute: PrinterRoute;
     paperWidth: PaperWidth;
     status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED';
     errorDetails?: string | null;
-  }) =>
-    apiRequest<{ printJob: PrintJob }>('/prints', {
+  }) => {
+    const res = await apiRequest<{ printJob: PrintJob }>('/prints', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'prints', 'dashboard');
+    return res;
+  },
 
-  updatePrintJobStatus: (
+  updatePrintJobStatus: async (
     id: string,
     status: 'SENT' | 'PRINTED' | 'FAILED',
     errorDetails?: string
-  ) =>
-    apiRequest<{ printJob: PrintJob }>(`/prints/${id}`, {
+  ) => {
+    const res = await apiRequest<{ printJob: PrintJob }>(`/prints/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status, errorDetails }),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'prints', 'dashboard');
+    return res;
+  },
 
-  getCurrentSubscription: () =>
-    apiRequest<{
+  peekSubscription: () =>
+    peekTenantCache<{
       activeSubscription: TenantSubscription | null;
       history: TenantSubscription[];
-    }>('/subscriptions/current'),
+    }>(getStoredTenantId(), 'subscription'),
+
+  getCurrentSubscription: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'subscription',
+      120_000,
+      () =>
+        apiRequest<{
+          activeSubscription: TenantSubscription | null;
+          history: TenantSubscription[];
+        }>('/subscriptions/current'),
+      forceRefresh
+    ),
 
   createRazorpayOrder: (data: {
     amount?: number;
@@ -351,15 +478,15 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  verifyRazorpayPayment: (data: {
+  verifyRazorpayPayment: async (data: {
     razorpay_order_id: string;
     razorpay_payment_id: string;
     razorpay_signature: string;
     planCode: PlanCode;
     billingPeriod: BillingPeriod;
     idempotencyKey?: string;
-  }) =>
-    apiRequest<{
+  }) => {
+    const res = await apiRequest<{
       verified: boolean;
       order_id: string;
       payment_id: string;
@@ -368,7 +495,10 @@ export const api = {
     }>('/verify-payment', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'subscription', 'whatsappStatus');
+    return res;
+  },
 
   startWhatsappConnect: () =>
     apiRequest<{
@@ -382,7 +512,7 @@ export const api = {
       body: JSON.stringify({}),
     }),
 
-  completeWhatsappCallback: (data: {
+  completeWhatsappCallback: async (data: {
     state: string;
     mode: 'META_EMBEDDED' | 'SANDBOX';
     code?: string;
@@ -390,8 +520,8 @@ export const api = {
     phoneNumberId?: string;
     displayNumber?: string;
     businessDisplayName?: string;
-  }) =>
-    apiRequest<{
+  }) => {
+    const res = await apiRequest<{
       connected: boolean;
       account: WhatsappAccountSummary;
       activeNumber: WhatsappActiveNumber;
@@ -399,34 +529,56 @@ export const api = {
     }>('/whatsapp/callback', {
       method: 'POST',
       body: JSON.stringify(data),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
-  getWhatsappStatus: () => apiRequest<WhatsappStatusResponse>('/whatsapp/status'),
+  peekWhatsappStatus: () =>
+    peekTenantCache<WhatsappStatusResponse>(getStoredTenantId(), 'whatsappStatus'),
 
-  updateWhatsappPreferences: (data: {
+  getWhatsappStatus: (forceRefresh = false) =>
+    fetchWithTenantCache(
+      getStoredTenantId(),
+      'whatsappStatus',
+      120_000,
+      () => apiRequest<WhatsappStatusResponse>('/whatsapp/status'),
+      forceRefresh
+    ),
+
+  updateWhatsappPreferences: async (data: {
     autoSendOnFinalize: boolean;
     defaultTemplateName?: string;
-  }) =>
-    apiRequest<{ account: { autoSendOnFinalize: boolean; defaultTemplateName: string } }>(
+  }) => {
+    const res = await apiRequest<{ account: { autoSendOnFinalize: boolean; defaultTemplateName: string } }>(
       '/whatsapp/preferences',
       {
         method: 'PATCH',
         body: JSON.stringify(data),
       }
-    ),
+    );
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
-  syncWhatsappTemplates: () =>
-    apiRequest<{ templates: WhatsappTemplate[] }>('/whatsapp/templates/sync', {
+  syncWhatsappTemplates: async () => {
+    const res = await apiRequest<{ templates: WhatsappTemplate[] }>('/whatsapp/templates/sync', {
       method: 'POST',
       body: JSON.stringify({}),
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
-  disconnectWhatsapp: () =>
-    apiRequest<{ disconnected: boolean }>('/whatsapp/connection', {
+  disconnectWhatsapp: async () => {
+    const res = await apiRequest<{ disconnected: boolean }>('/whatsapp/connection', {
       method: 'DELETE',
-    }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
-  sendBillWhatsappReceipt: (
+  sendBillWhatsappReceipt: async (
     billId: string,
     data: {
       phone: string;
@@ -434,20 +586,29 @@ export const api = {
       idempotencyKey?: string;
       templateName?: string;
     }
-  ) =>
-    apiRequest<{ message: WhatsappMessageRecord; idempotentReplay: boolean }>(
+  ) => {
+    const res = await apiRequest<{ message: WhatsappMessageRecord; idempotentReplay: boolean }>(
       `/bills/${billId}/whatsapp-receipt`,
       {
         method: 'POST',
         body: JSON.stringify(data),
       }
-    ),
+    );
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
-  retryWhatsappMessage: (messageId: string) =>
-    apiRequest<{ message: WhatsappMessageRecord }>(`/whatsapp/messages/${messageId}/retry`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
+  retryWhatsappMessage: async (messageId: string) => {
+    const res = await apiRequest<{ message: WhatsappMessageRecord }>(
+      `/whatsapp/messages/${messageId}/retry`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }
+    );
+    invalidateTenantCache(getStoredTenantId(), 'whatsappStatus');
+    return res;
+  },
 
   getBillWhatsappStatus: (billId: string) =>
     apiRequest<{

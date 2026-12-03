@@ -23,23 +23,26 @@ export function DashboardPage() {
   const { restaurant, effectiveRole, printReceipt } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCached = api.peekDashboard();
+  const [data, setData] = useState<DashboardData | null>(initialCached?.value ?? null);
+  const [loading, setLoading] = useState(!initialCached);
   const [previewDoc, setPreviewDoc] = useState<ReceiptDocument | null>(null);
 
-  const load = async () => {
+  const load = async (force = false) => {
     try {
-      const res = await api.getDashboard();
+      const res = await api.getDashboard(force);
       setData(res);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load dashboard', 'error');
+      if (!data) {
+        showToast(err instanceof Error ? err.message : 'Failed to load dashboard', 'error');
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    load();
+    load(Boolean(initialCached?.isStale));
   }, []);
 
   const openReceiptPreview = async (bill: Bill) => {
