@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, MailCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, MailCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
@@ -15,7 +15,6 @@ import {
 import { setStoredTenantId } from '../lib/api';
 import { trackEvent } from '../lib/analytics';
 import { getSafeNextPath } from '../lib/safe-redirect';
-import { AppleSegmented } from '../components/AppleControls';
 import { KanakLogo } from '../components/KanakLogo';
 
 type AuthStep = 'auth' | 'verify';
@@ -259,8 +258,294 @@ export function AuthPage() {
   };
 
   return (
-    <div className="grid min-h-screen w-full grid-cols-1 bg-[#F5F5F7] lg:grid-cols-2">
-      {/* Left Half: Full-Bleed Muted Video (desktop only; avoids downloading 4 MB video on mobile/tablet) */}
+    <div className="grid min-h-screen w-full grid-cols-1 bg-white lg:grid-cols-2">
+      {/* Left Half: Pure White Flat Auth Panel (No Shadows) */}
+      <div className="flex min-h-screen flex-col justify-between bg-white px-6 py-6 sm:px-10 sm:py-8">
+        {/* Top Navigation */}
+        <header className="flex items-center justify-between">
+          <Link
+            to="/"
+            aria-label="KANAK POS Home"
+            className="inline-flex items-center rounded-md py-1 focus-visible:ring-2 focus-visible:ring-[#0071E3]/40 focus-visible:outline-none"
+          >
+            <KanakLogo className="h-7 w-auto" />
+          </Link>
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#6E6E73] transition-colors hover:text-[#1D1D1F]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Back to website</span>
+          </Link>
+        </header>
+
+        {/* Centered Form */}
+        <main className="mx-auto my-auto w-full max-w-[360px] py-10">
+          {step === 'auth' ? (
+            <>
+              <div>
+                <h1 className="text-[24px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
+                  {mode === 'signin' ? 'Sign in' : 'Create account'}
+                </h1>
+                <p className="mt-1.5 text-[13.5px] text-[#6E6E73]">
+                  {mode === 'signin'
+                    ? 'Welcome back! Sign in to your KANAK POS account.'
+                    : 'Get started as a restaurant owner or join as a cashier.'}
+                </p>
+              </div>
+
+              {infoMessage && (
+                <div className="mt-5 rounded-lg border border-[#34C759]/30 bg-[#34C759]/[0.08] px-3.5 py-2.5 text-[13px] font-medium text-[#17722F]">
+                  {infoMessage}
+                </div>
+              )}
+
+              {error && (
+                <div className="mt-5 rounded-lg border border-[#FF3B30]/25 bg-[#FF3B30]/[0.06] px-3.5 py-2.5 text-[13px] font-medium text-[#C41E15]">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
+                {mode === 'signup' && (
+                  <div>
+                    <label
+                      htmlFor="auth-name"
+                      className="mb-1.5 block text-[12.5px] font-medium text-[#3A3A3C]"
+                    >
+                      Full Name
+                    </label>
+                    <input
+                      id="auth-name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g. Rajesh Sharma"
+                      required
+                      className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-[14px] text-[#1D1D1F] placeholder:text-[#9CA3AF] transition-colors focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="auth-email"
+                    className="mb-1.5 block text-[12.5px] font-medium text-[#3A3A3C]"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="owner@restaurant.in"
+                    required
+                    className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-[14px] text-[#1D1D1F] placeholder:text-[#9CA3AF] transition-colors focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="auth-password"
+                    className="mb-1.5 block text-[12.5px] font-medium text-[#3A3A3C]"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Minimum 8 characters"
+                    minLength={8}
+                    required
+                    className="h-10 w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-[14px] text-[#1D1D1F] placeholder:text-[#9CA3AF] transition-colors focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                  />
+                  {mode === 'signup' && (
+                    <p className="mt-1.5 text-[11.5px] text-[#86868B]">
+                      We&apos;ll send a 6-digit verification code to confirm your email address.
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="mt-2 inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#0071E3] px-4 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0066CC] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <span>
+                    {submitting
+                      ? mode === 'signup'
+                        ? 'Creating account...'
+                        : 'Signing in...'
+                      : mode === 'signup'
+                        ? 'Create account'
+                        : 'Sign in'}
+                  </span>
+                  {!submitting && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </form>
+
+              <p className="mt-6 text-center text-[13px] text-[#6E6E73]">
+                {mode === 'signin' ? (
+                  <>
+                    Don&apos;t have an account yet?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signup');
+                        setError(null);
+                        setInfoMessage(null);
+                      }}
+                      className="cursor-pointer font-semibold text-[#0071E3] hover:underline"
+                    >
+                      Sign up
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Already have an account?{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signin');
+                        setError(null);
+                        setInfoMessage(null);
+                      }}
+                      className="cursor-pointer font-semibold text-[#0071E3] hover:underline"
+                    >
+                      Sign in
+                    </button>
+                  </>
+                )}
+              </p>
+            </>
+          ) : (
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('auth');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#6E6E73] transition-colors hover:text-[#1D1D1F] focus-visible:underline focus-visible:outline-none"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Back to {mode === 'signup' ? 'Create account' : 'Sign in'}</span>
+              </button>
+
+              <div className="mt-5 flex h-11 w-11 items-center justify-center rounded-xl border border-[#0071E3]/20 bg-[#0071E3]/[0.08] text-[#0071E3]">
+                <MailCheck className="h-5 w-5" aria-hidden="true" />
+              </div>
+
+              <h1 className="mt-4 text-[22px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
+                Verify your email
+              </h1>
+              <p className="mt-1 text-[13.5px] leading-relaxed text-[#6E6E73]">
+                Enter the 6-digit code sent to {verificationEmail}.
+              </p>
+
+              {infoMessage && (
+                <div className="mt-4 rounded-lg border border-[#0071E3]/20 bg-[#0071E3]/[0.07] px-3.5 py-2.5 text-[13px] font-medium text-[#0A4DA2]">
+                  {infoMessage}
+                </div>
+              )}
+
+              {error && (
+                <div className="mt-4 rounded-lg border border-[#FF3B30]/25 bg-[#FF3B30]/[0.06] px-3.5 py-2.5 text-[13px] font-medium text-[#C41E15]">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleVerifySubmit} className="mt-5 space-y-4">
+                <div className="flex items-center justify-between rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2 text-xs">
+                  <span className="truncate font-medium text-[#1D1D1F]">
+                    {verificationEmail}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('auth');
+                      setError(null);
+                      setInfoMessage(null);
+                    }}
+                    className="ml-3 shrink-0 cursor-pointer font-semibold text-[#0071E3] hover:underline"
+                  >
+                    Change
+                  </button>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="verify-otp"
+                    className="mb-1.5 block text-[12.5px] font-medium text-[#3A3A3C]"
+                  >
+                    Verification Code
+                  </label>
+                  <input
+                    id="verify-otp"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    autoFocus
+                    required
+                    className="font-mono-receipt h-12 w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 text-center text-xl font-semibold tracking-[0.42em] text-[#1D1D1F] transition-colors focus:border-[#0071E3] focus:bg-white focus:outline-none"
+                  />
+                  <p className="mt-1.5 text-[11.5px] text-[#86868B]">
+                    Verification codes expire after 15 minutes.
+                  </p>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting || otpCode.length < 6}
+                  className="inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-lg bg-[#0071E3] px-4 text-[13.5px] font-semibold text-white transition-colors hover:bg-[#0066CC] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {submitting ? 'Verifying code...' : 'Verify & Continue'}
+                </button>
+              </form>
+
+              <div className="mt-4 flex items-center justify-between text-xs">
+                <span className="text-[#86868B]">Didn&apos;t receive it?</span>
+                <button
+                  type="button"
+                  onClick={handleResendCode}
+                  disabled={resendCooldown > 0 || resending}
+                  className="cursor-pointer font-semibold text-[#0071E3] hover:underline disabled:cursor-not-allowed disabled:text-[#86868B]"
+                >
+                  {resending
+                    ? 'Sending...'
+                    : resendCooldown > 0
+                      ? `Resend code in ${resendCooldown}s`
+                      : 'Resend verification code'}
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Bottom Footer */}
+        <footer className="flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#86868B]">
+          <span>&copy; 2026 KANAK POS</span>
+          <div className="flex items-center gap-4">
+            <Link to="/privacy" className="transition-colors hover:text-[#1D1D1F]">
+              Privacy policy
+            </Link>
+            <Link to="/terms" className="transition-colors hover:text-[#1D1D1F]">
+              Terms of service
+            </Link>
+          </div>
+        </footer>
+      </div>
+
+      {/* Right Half: Full-Bleed Muted Video (desktop only; avoids downloading 4 MB video on mobile/tablet) */}
       <div className="relative hidden overflow-hidden bg-[#1D1D1F] lg:block lg:min-h-screen">
         {isDesktop && (
           <video
@@ -274,261 +559,6 @@ export function AuthPage() {
             className="absolute inset-0 h-full w-full object-cover"
           />
         )}
-      </div>
-
-      {/* Right Half: Sign In / Create Account / Email Verification */}
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#F5F5F7] px-4 py-10 sm:px-8">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-40 left-1/2 h-[360px] w-[520px] -translate-x-1/2 rounded-full bg-[#0071E3]/[0.06] blur-3xl"
-        />
-        <div className="relative w-full max-w-[430px]">
-          <div className="w-full rounded-[26px] border border-black/[0.07] bg-white p-7 shadow-[0_12px_40px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] sm:p-8">
-            <div className="mt-1 mb-7 flex justify-center">
-              <Link
-                to="/"
-                aria-label="KANAK POS Home"
-                className="inline-flex items-center rounded-lg py-1.5 focus-visible:ring-4 focus-visible:ring-[#0071E3]/25 focus-visible:outline-none"
-              >
-                <KanakLogo className="h-9 w-auto sm:h-10" />
-              </Link>
-            </div>
-            {step === 'auth' ? (
-              <>
-                <AppleSegmented
-                  value={mode}
-                  onChange={(v) => {
-                    setMode(v);
-                    setError(null);
-                    setInfoMessage(null);
-                  }}
-                  fullWidth
-                  options={[
-                    { value: 'signin', label: 'Sign In' },
-                    { value: 'signup', label: 'Create Account' },
-                  ]}
-                />
-
-                <div className="mt-6">
-                  <h2 className="text-[22px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
-                    {mode === 'signin' ? 'Sign in to Kanak' : 'Create your account'}
-                  </h2>
-                  <p className="mt-1 text-[13.5px] text-[#6E6E73]">
-                    {mode === 'signin'
-                      ? 'Access your restaurant billing workspace.'
-                      : 'Get started as a restaurant owner or join as a cashier.'}
-                  </p>
-                </div>
-
-                {infoMessage && (
-                  <div className="mt-4 rounded-xl border border-[#34C759]/30 bg-[#34C759]/[0.1] px-3.5 py-2.5 text-[13px] font-medium text-[#17722F]">
-                    {infoMessage}
-                  </div>
-                )}
-
-                {error && (
-                  <div className="mt-4 rounded-xl border border-[#FF3B30]/20 bg-[#FF3B30]/[0.07] px-3.5 py-2.5 text-[13px] font-medium text-[#C41E15]">
-                    {error}
-                  </div>
-                )}
-
-                <form onSubmit={handleAuthSubmit} className="mt-5 space-y-4">
-                  {mode === 'signup' && (
-                    <div>
-                      <label
-                        htmlFor="auth-name"
-                        className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]"
-                      >
-                        Full Name
-                      </label>
-                      <input
-                        id="auth-name"
-                        type="text"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g. Rajesh Sharma"
-                        required
-                        className="apple-input"
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label
-                      htmlFor="auth-email"
-                      className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]"
-                    >
-                      Email
-                    </label>
-                    <input
-                      id="auth-email"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="owner@restaurant.in"
-                      required
-                      className="apple-input"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="auth-password"
-                      className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]"
-                    >
-                      Password
-                    </label>
-                    <input
-                      id="auth-password"
-                      type="password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 8 characters"
-                      minLength={8}
-                      required
-                      className="apple-input"
-                    />
-                    {mode === 'signup' && (
-                      <p className="mt-1.5 text-[11.5px] text-[#86868B]">
-                        We&apos;ll send a 6-digit verification code to confirm your email address.
-                      </p>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="apple-btn-primary mt-2 w-full"
-                  >
-                    {submitting
-                      ? mode === 'signup'
-                        ? 'Creating account...'
-                        : 'Signing in...'
-                      : mode === 'signup'
-                        ? 'Create Account'
-                        : 'Sign In'}
-                  </button>
-                </form>
-              </>
-            ) : (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('auth');
-                    setError(null);
-                    setInfoMessage(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6E6E73] transition hover:text-[#1D1D1F] focus-visible:outline-none focus-visible:underline"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>
-                    Back to {mode === 'signup' ? 'Create Account' : 'Sign In'}
-                  </span>
-                </button>
-
-                <div className="mt-5 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#0071E3]/10 text-[#0071E3]">
-                  <MailCheck className="h-5 w-5" aria-hidden="true" />
-                </div>
-
-                <h2 className="mt-4 text-[22px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
-                  Verify your email
-                </h2>
-                <p className="mt-1 text-[13.5px] leading-relaxed text-[#6E6E73]">
-                  Enter the 6-digit code sent to {verificationEmail}.
-                </p>
-
-                {infoMessage && (
-                  <div className="mt-4 rounded-xl border border-[#0071E3]/20 bg-[#0071E3]/[0.07] px-3.5 py-2.5 text-[13px] font-medium text-[#0A4DA2]">
-                    {infoMessage}
-                  </div>
-                )}
-
-                {error && (
-                  <div className="mt-4 rounded-xl border border-[#FF3B30]/20 bg-[#FF3B30]/[0.07] px-3.5 py-2.5 text-[13px] font-medium text-[#C41E15]">
-                    {error}
-                  </div>
-                )}
-
-                <form onSubmit={handleVerifySubmit} className="mt-5 space-y-4">
-                  <div className="flex items-center justify-between rounded-xl border border-black/[0.06] bg-[#F5F5F7] px-3.5 py-2 text-xs">
-                    <span className="truncate font-medium text-[#1D1D1F]">
-                      {verificationEmail}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStep('auth');
-                        setError(null);
-                        setInfoMessage(null);
-                      }}
-                      className="ml-3 shrink-0 font-semibold text-[#0071E3] hover:underline"
-                    >
-                      Change
-                    </button>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="verify-otp"
-                      className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]"
-                    >
-                      Verification Code
-                    </label>
-                    <input
-                      id="verify-otp"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="000000"
-                      autoFocus
-                      required
-                      className="apple-input font-mono-receipt h-12 text-center text-xl font-semibold tracking-[0.42em]"
-                    />
-                    <p className="mt-1.5 text-[11.5px] text-[#86868B]">
-                      Verification codes expire after 15 minutes.
-                    </p>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={submitting || otpCode.length < 6}
-                    className="apple-btn-primary w-full"
-                  >
-                    {submitting ? 'Verifying code...' : 'Verify & Continue'}
-                  </button>
-                </form>
-
-                <div className="mt-4 flex items-center justify-between text-xs">
-                  <span className="text-[#86868B]">Didn&apos;t receive it?</span>
-                  <button
-                    type="button"
-                    onClick={handleResendCode}
-                    disabled={resendCooldown > 0 || resending}
-                    className="font-semibold text-[#0071E3] disabled:cursor-not-allowed disabled:text-[#86868B] hover:underline"
-                  >
-                    {resending
-                      ? 'Sending...'
-                      : resendCooldown > 0
-                        ? `Resend code in ${resendCooldown}s`
-                        : 'Resend verification code'}
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-6 flex items-center justify-between border-t border-black/[0.06] pt-4 text-[11.5px] text-[#86868B]">
-              <span>Secured by Neon Auth</span>
-              <Link to="/pricing" className="font-semibold text-[#0071E3] hover:underline">
-                View Plans &amp; Pricing →
-              </Link>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );
