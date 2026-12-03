@@ -19,7 +19,7 @@ import { SiteLayout } from '../components/marketing/SiteLayout';
 const PENDING_CHECKOUT_KEY = 'kanak.pendingSubscriptionCheckout';
 
 export function PricingPage() {
-  const { user, restaurant, activeRole } = useAuth();
+  const { user, restaurant, activeRole, refreshMe } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -238,6 +238,7 @@ export function PricingPage() {
             if (verified.subscription) {
               setActiveSub(verified.subscription);
               setConfirmedSub(verified.subscription);
+              await refreshMe();
             }
 
             trackEvent('purchase', {

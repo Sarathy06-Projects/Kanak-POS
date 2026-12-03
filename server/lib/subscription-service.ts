@@ -1,4 +1,4 @@
-import { and, count, eq, or, sql } from 'drizzle-orm';
+import { and, count, eq, like, or, sql } from 'drizzle-orm';
 import { withTenantTx, type TenantContext } from '../db/rls.js';
 import { auditLogs, bills, menuItems, tenantSubscriptions } from '../db/schema.js';
 import {
@@ -14,7 +14,7 @@ export interface ActivateSubscriptionInput {
   planCode: PlanCode;
   billingPeriod: BillingPeriod;
   idempotencyKey: string;
-  paymentMetadata?: {
+  paymentMetadata: {
     gateway: 'RAZORPAY';
     razorpayOrderId: string;
     razorpayPaymentId: string;
@@ -85,10 +85,18 @@ export async function activateTenantSubscription(
   input: ActivateSubscriptionInput
 ): Promise<ActivateSubscriptionOutcome> {
   const { planCode, billingPeriod, paymentMetadata } = input;
+  if (
+    paymentMetadata?.gateway !== 'RAZORPAY' ||
+    !paymentMetadata.razorpayOrderId ||
+    !paymentMetadata.razorpayPaymentId
+  ) {
+    return {
+      error: 'Verified Razorpay payment metadata is required to activate a subscription.',
+      status: 409 as const,
+    };
+  }
   // Canonical idempotency key for Razorpay payments prevents client-controlled replay.
-  const idempotencyKey = paymentMetadata
-    ? `rzp_${paymentMetadata.razorpayPaymentId}`
-    : input.idempotencyKey;
+  const idempotencyKey = `rzp_${paymentMetadata.razorpayPaymentId}`;
   const quote = computeSubscriptionQuote(planCode, billingPeriod);
 
   try {
@@ -280,7 +288,8 @@ async function findActivePaidSubscription(db: DbExecutor, tenantId: string) {
     .where(
       and(
         eq(tenantSubscriptions.restaurantId, tenantId),
-        eq(tenantSubscriptions.status, 'ACTIVE')
+        eq(tenantSubscriptions.status, 'ACTIVE'),
+        like(tenantSubscriptions.idempotencyKey, 'rzp_%')
       )
     )
     .limit(1);

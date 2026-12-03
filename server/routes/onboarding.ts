@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { and, count, eq, like, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { getAdminDb } from '../db/client.js';
 import { withTenantReadBatch, withTenantTx } from '../db/rls.js';
@@ -90,7 +90,8 @@ onboardingRoutes.get('/me', async (c) => {
           .where(
             and(
               eq(tenantSubscriptions.restaurantId, tenantCtx.tenantId),
-              eq(tenantSubscriptions.status, 'ACTIVE')
+              eq(tenantSubscriptions.status, 'ACTIVE'),
+              like(tenantSubscriptions.idempotencyKey, 'rzp_%')
             )
           )
           .limit(1),

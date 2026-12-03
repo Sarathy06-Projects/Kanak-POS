@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, like } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { withTenantReadBatch } from '../db/rls.js';
 import { tenantSubscriptions } from '../db/schema.js';
@@ -15,14 +15,20 @@ subscriptionRoutes.get('/subscriptions/current', requireTenant, async (c) => {
       .where(
         and(
           eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.status, 'ACTIVE')
+          eq(tenantSubscriptions.status, 'ACTIVE'),
+          like(tenantSubscriptions.idempotencyKey, 'rzp_%')
         )
       )
       .limit(1),
     db
       .select()
       .from(tenantSubscriptions)
-      .where(eq(tenantSubscriptions.restaurantId, ctx.tenantId))
+      .where(
+        and(
+          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
+          like(tenantSubscriptions.idempotencyKey, 'rzp_%')
+        )
+      )
       .orderBy(desc(tenantSubscriptions.createdAt))
       .limit(10),
   ]);
