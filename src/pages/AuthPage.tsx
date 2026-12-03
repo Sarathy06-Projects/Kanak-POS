@@ -13,7 +13,9 @@ import {
   verifyEmailWithOtp,
 } from '../lib/auth';
 import { setStoredTenantId } from '../lib/api';
+import { trackEvent } from '../lib/analytics';
 import { AppleSegmented } from '../components/AppleControls';
+import { KanakLogo } from '../components/KanakLogo';
 
 type AuthStep = 'auth' | 'verify';
 type AuthMode = 'signin' | 'signup';
@@ -24,9 +26,10 @@ export function AuthPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const nextPath = searchParams.get('next');
+  const requestedMode: AuthMode = searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
 
   const [step, setStep] = useState<AuthStep>('auth');
-  const [mode, setMode] = useState<AuthMode>('signin');
+  const [mode, setMode] = useState<AuthMode>(requestedMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -47,6 +50,12 @@ export function AuthPage() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    setMode(requestedMode);
+    setError(null);
+    setInfoMessage(null);
+  }, [requestedMode]);
 
   const enterVerificationStep = (
     targetEmail: string,
@@ -91,6 +100,7 @@ export function AuthPage() {
           user?.emailVerified === true ? await getActiveSessionToken(true) : null;
 
         if (!immediateToken || user?.emailVerified === false) {
+          trackEvent('sign_up', { method: 'email_otp_initiated' });
           enterVerificationStep(
             normalizedEmail,
             `We sent a 6-digit verification code to ${normalizedEmail}. Enter it below within 15 minutes.`,
@@ -100,8 +110,9 @@ export function AuthPage() {
           return;
         }
 
+        trackEvent('sign_up', { method: 'email' });
         await refreshMe(true);
-        showToast('Account created. Welcome to Kanak POS.', 'success');
+        showToast('Account created. Welcome to KANAK POS.', 'success');
         if (nextPath && nextPath.startsWith('/')) {
           navigate(nextPath, { replace: true });
         }
@@ -116,6 +127,7 @@ export function AuthPage() {
         throw res.error;
       }
 
+      trackEvent('login', { method: 'email' });
       await refreshMe(true);
       showToast('Signed in.', 'success');
       if (nextPath && nextPath.startsWith('/')) {
@@ -258,6 +270,15 @@ export function AuthPage() {
         />
         <div className="relative w-full max-w-[430px]">
           <div className="w-full rounded-[26px] border border-black/[0.07] bg-white p-7 shadow-[0_12px_40px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] sm:p-8">
+            <div className="mt-1 mb-7 flex justify-center">
+              <Link
+                to="/"
+                aria-label="KANAK POS Home"
+                className="inline-flex items-center rounded-lg py-1.5 focus-visible:ring-4 focus-visible:ring-[#0071E3]/25 focus-visible:outline-none"
+              >
+                <KanakLogo className="h-9 w-auto sm:h-10" />
+              </Link>
+            </div>
             {step === 'auth' ? (
               <>
                 <AppleSegmented

@@ -1,87 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, Check, CheckCircle2, Lock, ShieldCheck } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, Check, CheckCircle2, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
+import {
+  computeSubscriptionGstQuote as computeGstQuote,
+  formatSubscriptionInrPaise as formatInrPaise,
+  KANAK_PLAN_CARDS as PLANS,
+} from '../lib/pricing';
 import { ensureRazorpayCheckoutLoaded, getRazorpayPublicKey } from '../lib/razorpay';
+import { trackEvent } from '../lib/analytics';
 import type { BillingPeriod, PlanCode, TenantSubscription } from '../lib/types';
 import { Modal } from '../components/Modal';
+import { KanakLogo } from '../components/KanakLogo';
+import { SiteLayout } from '../components/marketing/SiteLayout';
 
 const PENDING_CHECKOUT_KEY = 'kanak.pendingSubscriptionCheckout';
-
-interface PlanConfig {
-  code: PlanCode;
-  name: string;
-  recommendedLabel?: string;
-  monthlyPriceInr: string;
-  yearlyPriceInr: string;
-  monthlyPricePaise: number;
-  yearlyPricePaise: number;
-  yearlySavingsLabel: string;
-  features: readonly string[];
-  ctaLabel: string;
-}
-
-const PLANS: readonly PlanConfig[] = [
-  {
-    code: 'BASIC',
-    name: 'Kanak Basic',
-    recommendedLabel: 'Recommended starting plan',
-    monthlyPriceInr: '₹399',
-    yearlyPriceInr: '₹3,990',
-    monthlyPricePaise: 39900,
-    yearlyPricePaise: 399000,
-    yearlySavingsLabel: 'Save ₹798/year.',
-    features: [
-      'Unlimited bill creation',
-      'Menu management',
-      'Thermal printer support',
-      '300 WhatsApp receipts',
-      'Basic sales reports',
-    ],
-    ctaLabel: 'Get Basic',
-  },
-  {
-    code: 'GROWTH',
-    name: 'Kanak Growth',
-    monthlyPriceInr: '₹599',
-    yearlyPriceInr: '₹5,990',
-    monthlyPricePaise: 59900,
-    yearlyPricePaise: 599000,
-    yearlySavingsLabel: 'Save ₹1,198/year.',
-    features: [
-      'Everything in Basic',
-      '1,000 WhatsApp receipts',
-      'Customer history',
-      'Advanced sales reports',
-      'Priority support',
-    ],
-    ctaLabel: 'Get Growth',
-  },
-];
-
-function formatInrPaise(paise: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(paise / 100);
-}
-
-function computeGstQuote(basePricePaise: number) {
-  const baseBig = BigInt(basePricePaise);
-  const numerator = baseBig * 1800n;
-  const quotient = numerator / 10_000n;
-  const remainder = numerator % 10_000n;
-  const gstPaise = Number(remainder * 2n >= 10_000n ? quotient + 1n : quotient);
-  return {
-    basePricePaise,
-    gstPaise,
-    finalPayablePaise: basePricePaise + gstPaise,
-  };
-}
 
 export function PricingPage() {
   const { user, restaurant, activeRole } = useAuth();
@@ -100,6 +35,10 @@ export function PricingPage() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const inWorkspace = Boolean(user && restaurant);
+
+  useEffect(() => {
+    trackEvent('view_pricing', { in_workspace: inWorkspace });
+  }, [inWorkspace]);
 
   useEffect(() => {
     if (!user || !restaurant) {
@@ -163,6 +102,7 @@ export function PricingPage() {
   }, [user, restaurant, searchParams, setSearchParams]);
 
   const handleSelectPlan = (code: PlanCode) => {
+    trackEvent('select_plan', { plan: code, billing_period: billingPeriod });
     setConfirmedSub(null);
     setPaymentError(null);
     setSelectedPlan(code);
@@ -229,6 +169,11 @@ export function PricingPage() {
 
     setPaymentError(null);
     setSubmitting(true);
+    trackEvent('begin_checkout', {
+      plan: selectedPlan,
+      billing_period: billingPeriod,
+      value_inr: checkoutQuote.finalPayablePaise / 100,
+    });
 
     try {
       const razorpayKey = getRazorpayPublicKey();
@@ -247,10 +192,11 @@ export function PricingPage() {
         key: razorpayKey,
         amount: order.amount,
         currency: order.currency,
-        name: 'Kanak POS',
+        name: 'KANAK POS',
         description: `${selectedPlanConfig.name} (${
           billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
         })`,
+        image: `${window.location.origin}/kanak-logo.svg`,
         order_id: order.order_id,
         prefill: {
           name: restaurant.name,
@@ -285,6 +231,13 @@ export function PricingPage() {
               setActiveSub(verified.subscription);
               setConfirmedSub(verified.subscription);
             }
+
+            trackEvent('purchase', {
+              plan: selectedPlan,
+              billing_period: billingPeriod,
+              value_inr: checkoutQuote.finalPayablePaise / 100,
+              transaction_id: response.razorpay_payment_id,
+            });
 
             setPaymentError(null);
             showToast(
@@ -332,7 +285,7 @@ export function PricingPage() {
       {/* Page Header */}
       <section className="mx-auto max-w-2xl text-center">
         <p className="text-xs font-semibold uppercase tracking-wider text-[#86868B]">
-          Kanak POS Subscriptions
+          KANAK POS Subscriptions
         </p>
         <h1 className="mt-1.5 text-[28px] font-bold tracking-[-0.03em] text-[#1D1D1F] sm:text-[40px] sm:leading-[1.1]">
           Simple pricing. Smarter billing.
@@ -521,9 +474,12 @@ export function PricingPage() {
       >
         {selectedPlanConfig && checkoutQuote && (
           <div className="space-y-5">
-            <p className="text-xs text-[#6E6E73]">
-              Review subscription price and applicable 18% GST before confirming.
-            </p>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-[#6E6E73]">
+                Review subscription price and applicable 18% GST before confirming.
+              </p>
+              <KanakLogo className="h-4 w-auto shrink-0" />
+            </div>
 
             <dl className="apple-inset-group divide-y divide-black/[0.05] text-sm tabular-nums">
               <div className="flex items-center justify-between gap-4 px-4 py-3">
@@ -658,37 +614,10 @@ export function PricingPage() {
     return content;
   }
 
-  // Signed-out / pre-onboarding standalone Apple light shell
+  // Signed-out / pre-onboarding public marketing layout shell
   return (
-    <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F]">
-      <header className="sticky top-0 z-20 border-b border-black/[0.06] bg-[#F5F5F7]/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#0071E3] to-[#0055B3] text-xs font-bold text-white shadow-xs">
-              KP
-            </div>
-            <span className="text-sm font-semibold tracking-[-0.015em] text-[#1D1D1F]">
-              Kanak POS
-            </span>
-          </div>
-
-          <Link
-            to={user ? '/onboarding' : '/auth'}
-            className="apple-btn-secondary min-h-9 rounded-full px-4 text-xs"
-          >
-            {user ? (
-              <>
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Back to Setup
-              </>
-            ) : (
-              'Sign In'
-            )}
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">{content}</main>
-    </div>
+    <SiteLayout>
+      <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">{content}</div>
+    </SiteLayout>
   );
 }

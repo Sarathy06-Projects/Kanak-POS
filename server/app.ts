@@ -23,7 +23,7 @@ export function createApp() {
   );
 
   app.get('/health', (c) => {
-    return c.json({ ok: true, service: 'restaurantos-api', timestamp: new Date().toISOString() });
+    return c.json({ ok: true, service: 'kanak-pos-api', timestamp: new Date().toISOString() });
   });
 
   // Public asset serving and WhatsApp public receipt/webhook routes

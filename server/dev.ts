@@ -10,6 +10,6 @@ serve(
     port,
   },
   (info) => {
-    console.log(`RestaurantOS serverless API running locally at http://localhost:${info.port}`);
+    console.log(`KANAK POS serverless API running locally at http://localhost:${info.port}`);
   }
 );

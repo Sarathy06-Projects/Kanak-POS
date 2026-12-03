@@ -1,0 +1,24 @@
+User-agent: *
+Allow: /
+Disallow: /auth$
+Disallow: /auth/
+Disallow: /onboarding$
+Disallow: /onboarding/
+Disallow: /dashboard$
+Disallow: /dashboard/
+Disallow: /billing$
+Disallow: /billing/
+Disallow: /history$
+Disallow: /history/
+Disallow: /menu$
+Disallow: /menu/
+Disallow: /whatsapp$
+Disallow: /whatsapp/
+Disallow: /printer$
+Disallow: /printer/
+Disallow: /settings$
+Disallow: /settings/
+Disallow: /r/
+Disallow: /api/
+
+Sitemap: https://kanak-eta.vercel.app/sitemap.xml

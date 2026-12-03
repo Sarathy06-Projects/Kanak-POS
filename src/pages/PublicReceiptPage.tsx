@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Printer, Receipt, ShieldCheck } from 'lucide-react';
 import { fetchPublicDigitalReceipt } from '../lib/api';
 import { bpsToPercentString, formatDateTimeInTz, formatMoney } from '../lib/currency';
+import { KanakLogo } from '../components/KanakLogo';
 import type { PublicDigitalReceipt } from '../lib/types';
 
 export function PublicReceiptPage() {
@@ -207,6 +208,11 @@ export function PublicReceiptPage() {
             {receipt.receiptFooter || 'Thank you for dining with us!'}
           </p>
         </article>
+
+        <div className="flex items-center justify-center gap-2 pt-1 text-[11px] text-[#86868B] no-print">
+          <span>Billed with</span>
+          <KanakLogo className="h-3.5 w-auto" />
+        </div>
       </div>
     </div>
   );

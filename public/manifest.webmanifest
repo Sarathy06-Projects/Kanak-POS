@@ -1,0 +1,22 @@
+{
+  "name": "KANAK POS — Restaurant Billing Software",
+  "short_name": "KANAK POS",
+  "description": "Simple restaurant billing, menu management, GST invoicing, and 58mm/80mm thermal receipt printing for Indian restaurants.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F5F5F7",
+  "theme_color": "#005CCC",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/kanak-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

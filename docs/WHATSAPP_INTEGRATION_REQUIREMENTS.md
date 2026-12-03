@@ -1,4 +1,4 @@
-# Kanak POS (RestaurantOS) — WhatsApp Bill Delivery Requirements & Architecture
+# KANAK POS — WhatsApp Bill Delivery Requirements & Architecture
 
 Version: 1.0 Addendum Implementation  
 Target Workspace: `D:\projects V2\Drafts\Kanak`  

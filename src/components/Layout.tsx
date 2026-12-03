@@ -20,6 +20,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { KanakLogo } from './KanakLogo';
 
 const SIDEBAR_STORAGE_KEY = 'restaurantos.sidebarCollapsed';
 
@@ -85,68 +86,44 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const renderNavContent = (isCollapsedRail: boolean) => (
     <div className="flex h-full flex-col">
-      {/* Workspace Header */}
-      <div className={isCollapsedRail ? 'px-2.5 pt-4 pb-3' : 'px-4 pt-5 pb-4'}>
-        <div
-          className={`flex items-center rounded-2xl border border-black/[0.06] bg-white/90 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
-            isCollapsedRail ? 'justify-center p-1.5' : 'gap-3 p-2.5'
-          }`}
-          title={isCollapsedRail ? `${restaurant?.name || 'RestaurantOS'} (${effectiveRole})` : undefined}
-        >
-          {restaurant?.logoUrl ? (
-            <img
-              src={restaurant.logoUrl}
-              alt={restaurant.name}
-              className="h-9 w-9 shrink-0 rounded-xl border border-black/[0.06] object-cover"
-            />
+      {/* Brand Mark */}
+      <div
+        className={`flex items-center ${
+          isCollapsedRail ? 'justify-center px-2 py-5' : 'px-5 pt-5 pb-4'
+        }`}
+      >
+        <Link to="/" aria-label="KANAK POS Home" className="inline-flex items-center">
+          {isCollapsedRail ? (
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#005CCC] text-xs font-bold text-white">
+              KP
+            </span>
           ) : (
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0071E3] to-[#0055B3] text-xs font-bold tracking-tight text-white shadow-xs">
-              {(restaurant?.name || 'RO').slice(0, 2).toUpperCase()}
-            </div>
+            <KanakLogo className="h-7 w-auto" />
           )}
-          {!isCollapsedRail && (
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-[#1D1D1F]">
-                {restaurant?.name || 'RestaurantOS'}
-              </div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-[#6E6E73]">
-                <span
-                  className={`inline-flex items-center rounded-full px-1.5 py-[1px] text-[10px] font-semibold tracking-wide uppercase ${
-                    effectiveRole === 'OWNER'
-                      ? 'bg-[#0071E3]/10 text-[#0071E3]'
-                      : 'bg-[#FF9500]/15 text-[#B25E00]'
-                  }`}
-                >
-                  {effectiveRole}
-                </span>
-                {restaurant?.currency && <span>· {restaurant.currency}</span>}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {!isCollapsedRail && memberships.length > 1 && (
-          <div className="mt-3">
-            <label className="mb-1 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-              Workspace
-            </label>
-            <div className="relative flex items-center">
-              <Store className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#86868B]" />
-              <select
-                value={restaurant?.id || ''}
-                onChange={(e) => switchRestaurant(e.target.value)}
-                className="w-full rounded-xl border border-black/[0.08] bg-white py-1.5 pr-2 pl-8 text-xs font-medium text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
-              >
-                {memberships.map((m) => (
-                  <option key={m.restaurantId} value={m.restaurantId}>
-                    {m.restaurantName} ({m.role})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        )}
+        </Link>
       </div>
+
+      {!isCollapsedRail && memberships.length > 1 && (
+        <div className="px-4 pb-4">
+          <label className="mb-1 block px-1 text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
+            Workspace
+          </label>
+          <div className="relative flex items-center">
+            <Store className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#86868B]" />
+            <select
+              value={restaurant?.id || ''}
+              onChange={(e) => switchRestaurant(e.target.value)}
+              className="w-full rounded-xl border border-black/[0.08] bg-white py-1.5 pr-2 pl-8 text-xs font-medium text-[#1D1D1F] focus:border-[#0071E3] focus:outline-none"
+            >
+              {memberships.map((m) => (
+                <option key={m.restaurantId} value={m.restaurantId}>
+                  {m.restaurantName} ({m.role})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       {/* Sidebar Navigation */}
       <div className={isCollapsedRail ? 'px-2 pb-2' : 'px-3 pb-2'}>
@@ -316,7 +293,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[#1D1D1F]">
-                {activeNav?.label || 'RestaurantOS'}
+                {activeNav?.label || 'KANAK POS'}
               </span>
               {cashierModeLocked && (
                 <span className="hidden rounded-full bg-[#FF9500]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#9A5300] sm:inline-flex">

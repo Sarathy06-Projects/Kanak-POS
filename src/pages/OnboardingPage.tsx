@@ -6,6 +6,7 @@ import { useToast } from '../contexts/ToastContext';
 import { api, setStoredTenantId } from '../lib/api';
 import type { TaxMode } from '../lib/types';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
+import { KanakLogo } from '../components/KanakLogo';
 
 export function OnboardingPage() {
   const { user, refreshMe, signOut } = useAuth();
@@ -87,6 +88,7 @@ export function OnboardingPage() {
       <div className="mx-auto max-w-2xl">
         <div className="mb-7 flex items-center justify-between gap-4">
           <div>
+            <KanakLogo className="mb-3 h-[22px] w-auto" />
             <h1 className="text-[28px] font-bold tracking-[-0.025em] text-[#1D1D1F]">
               Set up your workspace
             </h1>
