@@ -242,56 +242,79 @@ export function AuthPage() {
         className="pointer-events-none absolute -top-48 left-1/2 h-[420px] w-[780px] -translate-x-1/2 rounded-full bg-[#0071E3]/[0.07] blur-3xl"
       />
 
-      <div className="relative mx-auto grid w-full max-w-5xl items-center gap-10 lg:grid-cols-12 lg:gap-12">
-        {/* Left Editorial Column */}
-        <div className="space-y-6 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 rounded-full border border-black/[0.08] bg-white/80 px-3.5 py-1.5 text-xs font-semibold tracking-tight text-[#1D1D1F] shadow-2xs backdrop-blur">
+      <div className="relative mx-auto grid w-full max-w-6xl items-center gap-8 lg:grid-cols-12 lg:gap-12">
+        {/* Left Editorial + Muted Video Showcase */}
+        <div className="order-2 space-y-5 lg:order-1 lg:col-span-7">
+          <div className="inline-flex items-center gap-2 rounded-full border border-black/[0.08] bg-white/85 px-3.5 py-1.5 text-xs font-semibold tracking-tight text-[#1D1D1F] shadow-2xs backdrop-blur">
             <Receipt className="h-3.5 w-3.5 text-[#0071E3]" />
             Kanak POS · RestaurantOS
           </div>
 
           <div>
-            <h1 className="text-3xl font-bold tracking-[-0.03em] text-[#1D1D1F] sm:text-[42px] sm:leading-[1.08]">
+            <h1 className="text-3xl font-bold tracking-[-0.03em] text-[#1D1D1F] sm:text-[40px] sm:leading-[1.08]">
               Counter billing, refined for speed.
             </h1>
-            <p className="mt-3.5 max-w-md text-[15px] leading-relaxed text-[#6E6E73]">
+            <p className="mt-2.5 max-w-xl text-[15px] leading-relaxed text-[#6E6E73]">
               Add menu → Select items → Generate bill → Print. Purpose-built for Indian restaurants
               on desktop, laptop, iPad, and Android tablets.
             </p>
           </div>
 
-          <div className="space-y-3 pt-2">
+          {/* Apple-framed Muted Ambient Product Video */}
+          <div className="rounded-[24px] border border-black/[0.08] bg-white/95 p-2 shadow-[0_20px_50px_rgba(0,0,0,0.08),0_2px_8px_rgba(0,0,0,0.04)] backdrop-blur-sm">
+            <div className="overflow-hidden rounded-[18px] bg-[#1D1D1F]">
+              <video
+                src="/videos/kanak-auth.mp4"
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
+                aria-label="Kanak POS counter billing and thermal receipt printing showcase"
+                className="block aspect-video w-full object-cover"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-2.5 pb-1 text-[11.5px] text-[#6E6E73]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#1D1D1F]">
+                <span className="h-2 w-2 rounded-full bg-[#34C759]" aria-hidden="true" />
+                Live billing &amp; thermal receipt workflow
+              </span>
+              <span className="font-medium text-[#86868B]">
+                58mm &amp; 80mm Ready · Server GST · WhatsApp Receipts
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             {[
               {
                 icon: Zap,
-                title: 'Under-15-second billing',
-                desc: 'Touch & keyboard POS with server-verified integer-paise GST math.',
+                title: 'Under-15s billing',
+                desc: 'Integer-paise GST math',
               },
               {
                 icon: Printer,
-                title: '58mm & 80mm thermal receipts',
-                desc: 'Live paper-width preview, browser print dialog, and traceable reprints.',
+                title: '58mm & 80mm print',
+                desc: 'Clean thermal receipts',
               },
               {
                 icon: ShieldCheck,
-                title: 'Isolated multi-tenant Postgres',
-                desc: 'Protected by Neon Auth verification and PostgreSQL Row-Level Security.',
+                title: 'Isolated Neon RLS',
+                desc: 'Neon Auth + row security',
               },
             ].map((item) => {
               const Icon = item.icon;
               return (
                 <div
                   key={item.title}
-                  className="flex items-start gap-3.5 rounded-2xl border border-black/[0.05] bg-white/70 p-3.5 backdrop-blur-sm"
+                  className="flex items-center gap-2.5 rounded-2xl border border-black/[0.06] bg-white/80 p-3 backdrop-blur-sm"
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0071E3]/10 text-[#0071E3]">
-                    <Icon className="h-[18px] w-[18px]" />
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#0071E3]/10 text-[#0071E3]">
+                    <Icon className="h-4 w-4" />
                   </div>
-                  <div>
-                    <div className="text-[13.5px] font-semibold tracking-[-0.01em] text-[#1D1D1F]">
-                      {item.title}
-                    </div>
-                    <div className="mt-0.5 text-xs leading-relaxed text-[#6E6E73]">{item.desc}</div>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold text-[#1D1D1F]">{item.title}</div>
+                    <div className="truncate text-[11px] text-[#6E6E73]">{item.desc}</div>
                   </div>
                 </div>
               );
@@ -300,7 +323,7 @@ export function AuthPage() {
         </div>
 
         {/* Right Floating Apple-style Auth Sheet */}
-        <div className="lg:col-span-6">
+        <div className="order-1 lg:order-2 lg:col-span-5">
           <div className="mx-auto w-full max-w-[430px] rounded-[26px] border border-black/[0.07] bg-white p-7 shadow-[0_12px_40px_rgba(0,0,0,0.06),0_1px_3px_rgba(0,0,0,0.04)] sm:p-8">
             {step === 'auth' ? (
               <>
