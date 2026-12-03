@@ -236,8 +236,8 @@ export function AuthPage() {
 
   return (
     <div className="grid min-h-screen w-full grid-cols-1 bg-[#F5F5F7] lg:grid-cols-2">
-      {/* Left Half: Full-Bleed Muted Video */}
-      <div className="relative h-56 w-full overflow-hidden bg-[#1D1D1F] sm:h-72 lg:h-auto lg:min-h-screen">
+      {/* Left Half: Full-Bleed Muted Video (desktop only; hidden on mobile and tablet) */}
+      <div className="relative hidden overflow-hidden bg-[#1D1D1F] lg:block lg:min-h-screen">
         <video
           src="/videos/kanak-auth.mp4"
           autoPlay
@@ -251,7 +251,7 @@ export function AuthPage() {
       </div>
 
       {/* Right Half: Sign In / Create Account / Email Verification */}
-      <div className="relative flex min-h-[calc(100vh-14rem)] items-center justify-center overflow-hidden bg-[#F5F5F7] px-4 py-10 sm:min-h-[calc(100vh-18rem)] sm:px-8 lg:min-h-screen">
+      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#F5F5F7] px-4 py-10 sm:px-8">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-40 left-1/2 h-[360px] w-[520px] -translate-x-1/2 rounded-full bg-[#0071E3]/[0.06] blur-3xl"

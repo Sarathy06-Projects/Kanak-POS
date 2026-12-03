@@ -1,9 +1,9 @@
 import { and, desc, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { withTenantTx } from '../db/rls.js';
-import { auditLogs, tenantSubscriptions } from '../db/schema.js';
+import { tenantSubscriptions } from '../db/schema.js';
 import { type AppEnv, requireOwner, requireTenant } from '../lib/auth.js';
-import { computeSubscriptionQuote } from '../lib/pricing.js';
+import { activateTenantSubscription } from '../lib/subscription-service.js';
 import { subscriptionCheckoutSchema } from '../lib/validators.js';
 
 export const subscriptionRoutes = new Hono<AppEnv>();
@@ -47,94 +47,10 @@ subscriptionRoutes.post('/subscriptions', requireOwner, async (c) => {
   }
 
   const { planCode, billingPeriod, idempotencyKey } = parsed.data;
-  const quote = computeSubscriptionQuote(planCode, billingPeriod);
-
-  const outcome = await withTenantTx(ctx, async (tx) => {
-    // 1. Idempotency replay protection (prevents duplicate submissions on double-click / retry)
-    const [existingByKey] = await tx
-      .select()
-      .from(tenantSubscriptions)
-      .where(
-        and(
-          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.idempotencyKey, idempotencyKey)
-        )
-      );
-
-    if (existingByKey) {
-      return {
-        subscription: existingByKey,
-        idempotentReplay: true,
-        status: 200 as const,
-      };
-    }
-
-    // 2. Check existing active subscription for this restaurant tenant
-    const [active] = await tx
-      .select()
-      .from(tenantSubscriptions)
-      .where(
-        and(
-          eq(tenantSubscriptions.restaurantId, ctx.tenantId),
-          eq(tenantSubscriptions.status, 'ACTIVE')
-        )
-      );
-
-    if (active) {
-      if (active.planCode === planCode && active.billingPeriod === billingPeriod) {
-        return {
-          error: `Your restaurant already has an active ${quote.planName} (${
-            billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
-          }) subscription.`,
-          status: 409 as const,
-        };
-      }
-
-      // Upgrade / change plan: mark previous active row superseded atomically
-      await tx
-        .update(tenantSubscriptions)
-        .set({ status: 'SUPERSEDED' })
-        .where(eq(tenantSubscriptions.id, active.id));
-    }
-
-    const [created] = await tx
-      .insert(tenantSubscriptions)
-      .values({
-        restaurantId: ctx.tenantId,
-        planCode,
-        billingPeriod,
-        status: 'ACTIVE',
-        idempotencyKey,
-        basePricePaise: quote.basePricePaise,
-        gstRateBps: quote.gstRateBps,
-        gstPaise: quote.gstPaise,
-        totalPayablePaise: quote.totalPayablePaise,
-        currency: 'INR',
-        createdByUserId: ctx.userId,
-      })
-      .returning();
-
-    await tx.insert(auditLogs).values({
-      restaurantId: ctx.tenantId,
-      actorUserId: ctx.userId,
-      actorName: ctx.displayName,
-      action: active ? 'SUBSCRIPTION_CHANGED' : 'SUBSCRIPTION_ACTIVATED',
-      entityType: 'SUBSCRIPTION',
-      entityId: created.id,
-      metadata: {
-        planCode,
-        billingPeriod,
-        basePricePaise: quote.basePricePaise,
-        gstPaise: quote.gstPaise,
-        totalPayablePaise: quote.totalPayablePaise,
-      },
-    });
-
-    return {
-      subscription: created,
-      idempotentReplay: false,
-      status: 201 as const,
-    };
+  const outcome = await activateTenantSubscription(ctx, {
+    planCode,
+    billingPeriod,
+    idempotencyKey,
   });
 
   if ('error' in outcome) {

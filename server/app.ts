@@ -5,6 +5,7 @@ import { assetProtectedRoutes, assetPublicRoutes } from './routes/assets.js';
 import { billRoutes } from './routes/bills.js';
 import { menuRoutes } from './routes/menu.js';
 import { onboardingRoutes } from './routes/onboarding.js';
+import { paymentRoutes } from './routes/payments.js';
 import { printRoutes } from './routes/prints.js';
 import { subscriptionRoutes } from './routes/subscriptions.js';
 import { whatsappProtectedRoutes, whatsappPublicRoutes } from './routes/whatsapp.js';
@@ -36,6 +37,7 @@ export function createApp() {
   app.route('/', billRoutes);
   app.route('/', printRoutes);
   app.route('/', subscriptionRoutes);
+  app.route('/', paymentRoutes);
   app.route('/', whatsappProtectedRoutes);
   app.route('/', assetProtectedRoutes);
 

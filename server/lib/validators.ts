@@ -211,6 +211,24 @@ export const subscriptionCheckoutSchema = z.object({
   idempotencyKey: z.string().trim().min(8, 'Idempotency key is required').max(120),
 });
 
+export const createRazorpayOrderSchema = z.object({
+  amount: z.number().int('Order amount must be an integer in paise').min(100, 'Minimum order amount is 100 paise'),
+  currency: z.string().trim().min(3).max(5).optional().default('INR'),
+  receipt: z.string().trim().max(40).optional(),
+  planCode: z.enum(['BASIC', 'GROWTH']).optional(),
+  billingPeriod: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+});
+
+export const verifyRazorpayPaymentSchema = z.object({
+  razorpay_order_id: z.string().trim().min(1, 'razorpay_order_id is required'),
+  razorpay_payment_id: z.string().trim().min(1, 'razorpay_payment_id is required'),
+  razorpay_signature: z.string().trim().min(1, 'razorpay_signature is required'),
+  planCode: z.enum(['BASIC', 'GROWTH']).optional(),
+  billingPeriod: z.enum(['MONTHLY', 'YEARLY']).optional(),
+  idempotencyKey: z.string().trim().min(8).max(120).optional(),
+});
+
 export const whatsappCallbackSchema = z.object({
   state: z.string().trim().min(10, 'Invalid Embedded Signup session state'),
   mode: z.enum(['META_EMBEDDED', 'SANDBOX']).optional().default('META_EMBEDDED'),

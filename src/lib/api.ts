@@ -341,6 +341,43 @@ export const api = {
       }
     ),
 
+  createRazorpayOrder: (data: {
+    amount: number;
+    currency: string;
+    receipt?: string;
+    planCode?: PlanCode;
+    billingPeriod?: BillingPeriod;
+    idempotencyKey?: string;
+  }) =>
+    apiRequest<{
+      order_id: string;
+      amount: number;
+      currency: string;
+      receipt?: string;
+    }>('/create-order', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  verifyRazorpayPayment: (data: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+    planCode?: PlanCode;
+    billingPeriod?: BillingPeriod;
+    idempotencyKey?: string;
+  }) =>
+    apiRequest<{
+      verified: boolean;
+      order_id: string;
+      payment_id: string;
+      subscription?: TenantSubscription;
+      idempotentReplay?: boolean;
+    }>('/verify-payment', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
   startWhatsappConnect: () =>
     apiRequest<{
       state: string;

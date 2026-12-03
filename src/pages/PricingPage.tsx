@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, CheckCircle2, Lock, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { AlertCircle, ArrowLeft, Check, CheckCircle2, Lock, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
+import { ensureRazorpayCheckoutLoaded, getRazorpayPublicKey } from '../lib/razorpay';
 import type { BillingPeriod, PlanCode, TenantSubscription } from '../lib/types';
 import { Modal } from '../components/Modal';
 
@@ -86,6 +87,7 @@ export function PricingPage() {
   const { user, restaurant, activeRole } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('MONTHLY');
   const [selectedPlan, setSelectedPlan] = useState<PlanCode | null>(null);
@@ -95,6 +97,7 @@ export function PricingPage() {
   const [loadingSub, setLoadingSub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmedSub, setConfirmedSub] = useState<TenantSubscription | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const inWorkspace = Boolean(user && restaurant);
 
@@ -124,6 +127,18 @@ export function PricingPage() {
   }, [user, restaurant]);
 
   useEffect(() => {
+    const queryPlan = searchParams.get('plan')?.toUpperCase();
+    const queryPeriod = searchParams.get('period')?.toUpperCase();
+    if (queryPeriod === 'MONTHLY' || queryPeriod === 'YEARLY') {
+      setBillingPeriod(queryPeriod);
+    }
+    if (queryPlan === 'BASIC' || queryPlan === 'GROWTH') {
+      setSelectedPlan(queryPlan);
+      setIdempotencyKey(crypto.randomUUID());
+      setSearchParams({}, { replace: true });
+      return;
+    }
+
     try {
       const raw = sessionStorage.getItem(PENDING_CHECKOUT_KEY);
       if (raw) {
@@ -145,10 +160,11 @@ export function PricingPage() {
     } catch {
       // ignore storage errors
     }
-  }, [user, restaurant]);
+  }, [user, restaurant, searchParams, setSearchParams]);
 
   const handleSelectPlan = (code: PlanCode) => {
     setConfirmedSub(null);
+    setPaymentError(null);
     setSelectedPlan(code);
     setIdempotencyKey(crypto.randomUUID());
   };
@@ -173,7 +189,7 @@ export function PricingPage() {
   );
 
   const handleConfirmCheckout = async () => {
-    if (!selectedPlan || !selectedPlanConfig) return;
+    if (!selectedPlan || !selectedPlanConfig || !checkoutQuote) return;
 
     if (!user) {
       try {
@@ -211,26 +227,102 @@ export function PricingPage() {
       return;
     }
 
+    setPaymentError(null);
     setSubmitting(true);
+
     try {
-      const res = await api.checkoutSubscription({
+      const razorpayKey = getRazorpayPublicKey();
+      const RazorpayCheckout = await ensureRazorpayCheckoutLoaded();
+
+      const order = await api.createRazorpayOrder({
+        amount: checkoutQuote.finalPayablePaise,
+        currency: 'INR',
+        receipt: `knk_${restaurant.id.replace(/-/g, '').slice(0, 12)}_${Date.now()}`.slice(0, 40),
         planCode: selectedPlan,
         billingPeriod,
         idempotencyKey,
       });
-      setActiveSub(res.subscription);
-      setConfirmedSub(res.subscription);
-      showToast(
-        res.idempotentReplay
-          ? 'Subscription already confirmed.'
-          : `${selectedPlanConfig.name} (${
-              billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
-            }) activated for ${restaurant.name}.`,
-        'success'
-      );
+
+      const rzp = new RazorpayCheckout({
+        key: razorpayKey,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'Kanak POS',
+        description: `${selectedPlanConfig.name} (${
+          billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
+        })`,
+        order_id: order.order_id,
+        prefill: {
+          name: restaurant.name,
+          email: user.email,
+        },
+        notes: {
+          planCode: selectedPlan,
+          billingPeriod,
+        },
+        theme: {
+          color: '#0071E3',
+        },
+        modal: {
+          ondismiss: () => {
+            setSubmitting(false);
+            setPaymentError('Payment window was closed before completing checkout.');
+            showToast('Payment cancelled.', 'info');
+          },
+        },
+        handler: async (response) => {
+          try {
+            const verified = await api.verifyRazorpayPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+              planCode: selectedPlan,
+              billingPeriod,
+              idempotencyKey,
+            });
+
+            if (verified.subscription) {
+              setActiveSub(verified.subscription);
+              setConfirmedSub(verified.subscription);
+            }
+
+            setPaymentError(null);
+            showToast(
+              verified.idempotentReplay
+                ? 'Payment already verified and subscription active.'
+                : `${selectedPlanConfig.name} (${
+                    billingPeriod === 'MONTHLY' ? 'Monthly' : 'Yearly'
+                  }) activated for ${restaurant.name}.`,
+              'success'
+            );
+          } catch (verifyErr) {
+            const msg =
+              verifyErr instanceof Error
+                ? verifyErr.message
+                : 'Payment verification failed. Please contact support.';
+            setPaymentError(msg);
+            showToast(msg, 'error');
+          } finally {
+            setSubmitting(false);
+          }
+        },
+      });
+
+      rzp.on('payment.failed', (failure) => {
+        const msg =
+          failure.error?.description ||
+          failure.error?.reason ||
+          'Payment failed. Please try another payment method.';
+        setSubmitting(false);
+        setPaymentError(msg);
+        showToast(msg, 'error');
+      });
+
+      rzp.open();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Subscription checkout failed', 'error');
-    } finally {
+      const msg = err instanceof Error ? err.message : 'Unable to start Razorpay checkout';
+      setPaymentError(msg);
+      showToast(msg, 'error');
       setSubmitting(false);
     }
   };
@@ -421,6 +513,8 @@ export function PricingPage() {
         onClose={() => {
           setSelectedPlan(null);
           setConfirmedSub(null);
+          setPaymentError(null);
+          setSubmitting(false);
         }}
         title="Checkout Summary"
         maxWidthClass="max-w-md"
@@ -504,8 +598,15 @@ export function PricingPage() {
               </div>
             )}
 
+            {paymentError && !confirmedSub && (
+              <div className="flex items-start gap-2 rounded-xl border border-[#FF3B30]/25 bg-[#FF3B30]/10 p-3 text-xs text-[#C62828]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{paymentError}</span>
+              </div>
+            )}
+
             <p className="text-center text-xs text-[#86868B]">
-              You can upgrade or change your plan later.
+              Secured by Razorpay Checkout. You can upgrade or change your plan later.
             </p>
 
             <div className="flex flex-col gap-2.5 sm:flex-row">
@@ -514,6 +615,8 @@ export function PricingPage() {
                 onClick={() => {
                   setSelectedPlan(null);
                   setConfirmedSub(null);
+                  setPaymentError(null);
+                  setSubmitting(false);
                 }}
                 className="apple-btn-secondary flex-1"
               >
@@ -533,14 +636,14 @@ export function PricingPage() {
                 >
                   <ShieldCheck className="h-4 w-4" />
                   {submitting
-                    ? 'Confirming...'
+                    ? 'Processing Payment...'
                     : !user
                       ? 'Sign In to Subscribe'
                       : !restaurant
                         ? 'Complete Setup & Subscribe'
                         : activeSub
-                          ? `Switch to ${selectedPlanConfig.name}`
-                          : `Confirm ${selectedPlanConfig.name}`}
+                          ? `Pay & Switch to ${selectedPlanConfig.name}`
+                          : `Pay & Subscribe`}
                 </button>
               )}
             </div>
