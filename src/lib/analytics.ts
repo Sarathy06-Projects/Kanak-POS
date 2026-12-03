@@ -1,3 +1,5 @@
+import { track as trackVercelEvent } from '@vercel/analytics';
+
 declare global {
   interface Window {
     dataLayer?: Array<Record<string, unknown>>;
@@ -86,5 +88,11 @@ export function trackEvent(
       event: eventName,
       ...params,
     });
+  }
+
+  try {
+    trackVercelEvent(eventName, params);
+  } catch {
+    // Ignore analytics errors when script is blocked or in SSR/test environments
   }
 }

@@ -62,47 +62,93 @@ function loadSavedCart(tenantId: string | undefined): PersistedDraftCart | null 
 
 const MenuTile = memo(function MenuTile({
   item,
+  categoryName,
   qty,
   currency,
   onAdd,
+  onAdjust,
 }: {
   item: MenuItem;
+  categoryName: string;
   qty: number;
   currency: string;
   onAdd: (item: MenuItem) => void;
+  onAdjust: (menuItemId: string, delta: number) => void;
 }) {
   return (
-    <button
-      type="button"
-      disabled={!item.isAvailable}
-      onClick={() => onAdd(item)}
-      className={`menu-tile-card relative flex min-h-[104px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-150 active:scale-[0.98] ${
+    <div
+      onClick={() => {
+        if (item.isAvailable) onAdd(item);
+      }}
+      className={`menu-tile-card relative flex min-h-[112px] flex-col justify-between rounded-2xl border p-3.5 text-left transition-colors duration-150 ${
         !item.isAvailable
           ? 'cursor-not-allowed border-black/[0.05] bg-[#F5F5F7] opacity-55'
           : qty > 0
-            ? 'border-[#0071E3] bg-[#0071E3]/[0.055] ring-2 ring-[#0071E3]/15'
-            : 'border-black/[0.08] bg-white hover:border-[#0071E3]/45 hover:shadow-[0_4px_14px_rgba(0,0,0,0.04)]'
+            ? 'cursor-pointer border-[#0071E3] bg-[#0071E3]/[0.035]'
+            : 'cursor-pointer border-black/[0.08] bg-white hover:border-[#0071E3]/45'
       }`}
     >
-      <div className="pr-6 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[#1D1D1F]">
-        {item.name}
+      <div>
+        {categoryName && (
+          <div className="truncate text-[11px] font-medium text-[#86868B]">{categoryName}</div>
+        )}
+        <div className="mt-0.5 text-[14px] font-semibold leading-snug tracking-[-0.01em] text-[#1D1D1F]">
+          {item.name}
+        </div>
       </div>
-      <div className="mt-3 flex items-center justify-between">
+
+      <div className="mt-3 flex items-center justify-between gap-2">
         <span className="font-mono-receipt text-[13.5px] font-semibold tabular-nums text-[#0071E3]">
           {formatMoney(item.pricePaise, currency)}
         </span>
-        {!item.isAvailable && (
+
+        {!item.isAvailable ? (
           <span className="rounded-full bg-[#FF3B30]/12 px-2 py-0.5 text-[10px] font-semibold text-[#C41E15]">
             Out
           </span>
+        ) : qty > 0 ? (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={`Decrease ${item.name} quantity`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAdjust(item.id, -1);
+              }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/[0.06] text-[#1D1D1F] transition-colors hover:bg-black/[0.12] active:scale-95"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <span className="min-w-[18px] text-center text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
+              {qty}
+            </span>
+            <button
+              type="button"
+              aria-label={`Increase ${item.name} quantity`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAdd(item);
+              }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0071E3] text-white transition-colors hover:bg-[#0066CC] active:scale-95"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            aria-label={`Add ${item.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onAdd(item);
+            }}
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#0071E3] text-white transition-colors hover:bg-[#0066CC] active:scale-95"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         )}
       </div>
-      {qty > 0 && (
-        <span className="absolute top-2.5 right-2.5 flex h-6 min-w-6 items-center justify-center rounded-full bg-[#0071E3] px-1.5 text-xs font-bold text-white shadow-xs">
-          {qty}
-        </span>
-      )}
-    </button>
+    </div>
   );
 });
 
@@ -317,6 +363,10 @@ export function BillingPage() {
   }, []);
 
   const activeCategoryIds = useMemo(() => new Set(categories.map((c) => c.id)), [categories]);
+  const categoryNameMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories]
+  );
 
   const visibleItems = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
@@ -588,9 +638,11 @@ export function BillingPage() {
               <MenuTile
                 key={item.id}
                 item={item}
+                categoryName={categoryNameMap.get(item.categoryId) || ''}
                 qty={cartQtyMap.get(item.id) || 0}
                 currency={currency}
                 onAdd={addItemToCart}
+                onAdjust={adjustQuantity}
               />
             ))}
           </div>

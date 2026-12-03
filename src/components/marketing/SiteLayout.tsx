@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, X, ArrowRight, Mail, ShieldCheck } from 'lucide-react';
+import { Menu, X, ArrowRight, Mail } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { trackEvent } from '../../lib/analytics';
 import { SUPPORT_EMAIL } from '../../lib/seo';
@@ -157,10 +157,6 @@ export function SiteLayout({ children }: { children: ReactNode }) {
                 Simple restaurant billing. Faster service. Less complexity. Built for Indian
                 restaurants, cafes, bakeries, and cloud kitchens.
               </p>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#34C759]/12 px-2.5 py-1 text-[11px] font-semibold text-[#17722F]">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                GST-ready · Multi-tenant PostgreSQL
-              </div>
             </div>
 
             <div>
