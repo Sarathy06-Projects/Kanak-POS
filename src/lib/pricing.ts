@@ -27,7 +27,7 @@ export const KANAK_PLAN_CARDS: readonly PlanCardConfig[] = [
       'Unlimited bill creation',
       'Menu management',
       'Thermal printer support',
-      '300 WhatsApp receipts',
+      // '300 WhatsApp receipts',
       'Basic sales reports',
     ],
     ctaLabel: 'Get Basic',
@@ -42,7 +42,7 @@ export const KANAK_PLAN_CARDS: readonly PlanCardConfig[] = [
     yearlySavingsLabel: 'Save ₹1,198/year.',
     features: [
       'Everything in Basic',
-      '1,000 WhatsApp receipts',
+      // '1,000 WhatsApp receipts',
       'Customer history',
       'Advanced sales reports',
       'Priority support',
