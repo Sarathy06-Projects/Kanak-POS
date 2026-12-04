@@ -59,16 +59,3 @@ export function formatSubscriptionInrPaise(paise: number): string {
     maximumFractionDigits: 2,
   }).format(paise / 100);
 }
-
-export function computeSubscriptionGstQuote(basePricePaise: number) {
-  const baseBig = BigInt(basePricePaise);
-  const numerator = baseBig * 1800n;
-  const quotient = numerator / 10_000n;
-  const remainder = numerator % 10_000n;
-  const gstPaise = Number(remainder * 2n >= 10_000n ? quotient + 1n : quotient);
-  return {
-    basePricePaise,
-    gstPaise,
-    finalPayablePaise: basePricePaise + gstPaise,
-  };
-}

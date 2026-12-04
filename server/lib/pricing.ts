@@ -1,5 +1,3 @@
-import { divRoundHalfUp } from './billing-math.js';
-
 export type PlanCode = 'BASIC' | 'GROWTH';
 export type BillingPeriod = 'MONTHLY' | 'YEARLY';
 
@@ -29,8 +27,6 @@ export interface PlanDefinition {
   features: readonly string[];
   ctaLabel: string;
 }
-
-export const SUBSCRIPTION_GST_RATE_BPS = 1800; // 18%
 
 export const KANAK_PLANS: Record<PlanCode, PlanDefinition> = {
   BASIC: {
@@ -86,19 +82,15 @@ export function computeSubscriptionQuote(
   const plan = KANAK_PLANS[planCode];
   const basePricePaise =
     billingPeriod === 'MONTHLY' ? plan.monthlyPricePaise : plan.yearlyPricePaise;
-  const gstPaise = divRoundHalfUp(
-    BigInt(basePricePaise) * BigInt(SUBSCRIPTION_GST_RATE_BPS),
-    10_000n
-  );
 
   return {
     planCode,
     planName: plan.name,
     billingPeriod,
     basePricePaise,
-    gstRateBps: SUBSCRIPTION_GST_RATE_BPS,
-    gstPaise,
-    totalPayablePaise: basePricePaise + gstPaise,
+    gstRateBps: 0,
+    gstPaise: 0,
+    totalPayablePaise: basePricePaise,
     yearlySavingsPaise: billingPeriod === 'YEARLY' ? plan.yearlySavingsPaise : 0,
   };
 }

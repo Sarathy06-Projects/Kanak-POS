@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Check, ShieldCheck, X } from 'lucide-react';
 import { KanakLogo } from '../KanakLogo';
 import {
-  computeSubscriptionGstQuote,
   formatSubscriptionInrPaise,
   KANAK_PLAN_CARDS,
 } from '../../lib/pricing';
@@ -26,12 +25,10 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
     ? KANAK_PLAN_CARDS.find((p) => p.code === selectedPlan) || null
     : null;
 
-  const checkoutQuote = selectedPlanConfig
-    ? computeSubscriptionGstQuote(
-        billingPeriod === 'MONTHLY'
-          ? selectedPlanConfig.monthlyPricePaise
-          : selectedPlanConfig.yearlyPricePaise
-      )
+  const checkoutPricePaise = selectedPlanConfig
+    ? billingPeriod === 'MONTHLY'
+      ? selectedPlanConfig.monthlyPricePaise
+      : selectedPlanConfig.yearlyPricePaise
     : null;
 
   return (
@@ -99,10 +96,6 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
               </span>
             </button>
           </div>
-
-          <p className="text-xs font-medium text-[#6E6E73]">
-            GST will be calculated and added at checkout.
-          </p>
         </div>
       </div>
 
@@ -115,8 +108,8 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
           const unitDisplay = billingPeriod === 'MONTHLY' ? '/month' : '/year';
           const billingText =
             billingPeriod === 'MONTHLY'
-              ? 'Billed monthly · Excl. GST'
-              : 'Billed yearly · Excl. GST';
+              ? 'Billed monthly'
+              : 'Billed yearly';
 
           return (
             <article
@@ -187,12 +180,12 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
       </div>
 
       <div className="mx-auto mt-8 max-w-2xl space-y-1 text-center text-xs text-[#6E6E73]">
-        <p>GST will be calculated and added at checkout. Yearly plans offer 2 months free.</p>
+        <p>Yearly plans offer 2 months free.</p>
         <p>You can upgrade or change your plan later.</p>
       </div>
 
       {/* Checkout Summary Modal */}
-      {selectedPlanConfig && checkoutQuote && (
+      {selectedPlanConfig && checkoutPricePaise !== null && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-md"
           role="dialog"
@@ -214,7 +207,7 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
                   Checkout Summary
                 </h3>
                 <p className="mt-0.5 text-xs text-[#6E6E73]">
-                  Review subscription price and 18% GST before proceeding to payment.
+                  Review the total plan price before proceeding to payment.
                 </p>
               </div>
               <button
@@ -249,21 +242,9 @@ export function PricingSection({ showHeading = true }: { showHeading?: boolean }
                 </div>
               )}
               <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <dt className="text-[#6E6E73]">Subscription price (excl. GST)</dt>
+                <dt className="text-[#6E6E73]">Total payable</dt>
                 <dd className="font-mono-receipt font-medium text-[#1D1D1F]">
-                  {formatSubscriptionInrPaise(checkoutQuote.basePricePaise)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <dt className="text-[#6E6E73]">Applicable GST (18%)</dt>
-                <dd className="font-mono-receipt font-medium text-[#3A3A3C]">
-                  +{formatSubscriptionInrPaise(checkoutQuote.gstPaise)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 bg-[#F5F5F7] px-4 py-3.5 text-base font-bold">
-                <dt className="text-[#1D1D1F]">Final payable amount</dt>
-                <dd className="font-mono-receipt text-lg text-[#0071E3]">
-                  {formatSubscriptionInrPaise(checkoutQuote.finalPayablePaise)}
+                  {formatSubscriptionInrPaise(checkoutPricePaise)}
                 </dd>
               </div>
             </dl>

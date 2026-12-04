@@ -91,30 +91,34 @@ describe('billing-math decimal-safe currency engine', () => {
     expect(res.grandTotalPaise).toBe(10400);
   });
 
-  it('computes exact Kanak POS subscription quotes with 18% GST and 2-month yearly savings', () => {
+  it('uses listed Kanak POS subscription prices with no GST and 2-month yearly savings', () => {
     expect(KANAK_PLANS.BASIC.monthlyPricePaise * 12 - KANAK_PLANS.BASIC.yearlyPricePaise).toBe(79800);
     expect(KANAK_PLANS.GROWTH.monthlyPricePaise * 12 - KANAK_PLANS.GROWTH.yearlyPricePaise).toBe(119800);
 
     const basicMonthly = computeSubscriptionQuote('BASIC', 'MONTHLY');
     expect(basicMonthly.basePricePaise).toBe(39900);
-    expect(basicMonthly.gstPaise).toBe(7182);
-    expect(basicMonthly.totalPayablePaise).toBe(47082);
+    expect(basicMonthly.gstRateBps).toBe(0);
+    expect(basicMonthly.gstPaise).toBe(0);
+    expect(basicMonthly.totalPayablePaise).toBe(39900);
 
     const basicYearly = computeSubscriptionQuote('BASIC', 'YEARLY');
     expect(basicYearly.basePricePaise).toBe(399000);
-    expect(basicYearly.gstPaise).toBe(71820);
-    expect(basicYearly.totalPayablePaise).toBe(470820);
+    expect(basicYearly.gstRateBps).toBe(0);
+    expect(basicYearly.gstPaise).toBe(0);
+    expect(basicYearly.totalPayablePaise).toBe(399000);
     expect(basicYearly.yearlySavingsPaise).toBe(79800);
 
     const growthMonthly = computeSubscriptionQuote('GROWTH', 'MONTHLY');
     expect(growthMonthly.basePricePaise).toBe(59900);
-    expect(growthMonthly.gstPaise).toBe(10782);
-    expect(growthMonthly.totalPayablePaise).toBe(70682);
+    expect(growthMonthly.gstRateBps).toBe(0);
+    expect(growthMonthly.gstPaise).toBe(0);
+    expect(growthMonthly.totalPayablePaise).toBe(59900);
 
     const growthYearly = computeSubscriptionQuote('GROWTH', 'YEARLY');
     expect(growthYearly.basePricePaise).toBe(599000);
-    expect(growthYearly.gstPaise).toBe(107820);
-    expect(growthYearly.totalPayablePaise).toBe(706820);
+    expect(growthYearly.gstRateBps).toBe(0);
+    expect(growthYearly.gstPaise).toBe(0);
+    expect(growthYearly.totalPayablePaise).toBe(599000);
     expect(growthYearly.yearlySavingsPaise).toBe(119800);
   });
 });

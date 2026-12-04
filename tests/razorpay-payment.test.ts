@@ -112,7 +112,7 @@ describe('Razorpay payment helpers & validation', () => {
   it('validates authoritative Razorpay order tenant, plan, amount, and capture status', () => {
     const validOrder = {
       id: 'order_ABC',
-      amount: 706820,
+      amount: 599000,
       currency: 'INR',
       notes: {
         restaurantId: 'tenant-A',
@@ -123,7 +123,7 @@ describe('Razorpay payment helpers & validation', () => {
     const validPayment = {
       id: 'pay_XYZ',
       order_id: 'order_ABC',
-      amount: 706820,
+      amount: 599000,
       currency: 'INR',
       status: 'captured',
       captured: true,
@@ -138,7 +138,7 @@ describe('Razorpay payment helpers & validation', () => {
         expectedTenantId: 'tenant-A',
         expectedPlanCode: 'GROWTH',
         expectedBillingPeriod: 'YEARLY',
-        expectedAmountPaise: 706820,
+        expectedAmountPaise: 599000,
       })
     ).toEqual({ ok: true });
 
@@ -151,7 +151,7 @@ describe('Razorpay payment helpers & validation', () => {
       expectedTenantId: 'tenant-B',
       expectedPlanCode: 'GROWTH',
       expectedBillingPeriod: 'YEARLY',
-      expectedAmountPaise: 706820,
+      expectedAmountPaise: 599000,
     });
     expect(crossTenant).toMatchObject({ ok: false, status: 403 });
 
@@ -164,7 +164,7 @@ describe('Razorpay payment helpers & validation', () => {
       expectedTenantId: 'tenant-A',
       expectedPlanCode: 'GROWTH',
       expectedBillingPeriod: 'YEARLY',
-      expectedAmountPaise: 706820,
+      expectedAmountPaise: 599000,
     });
     expect(underpaid).toMatchObject({ ok: false, status: 400 });
 
@@ -177,7 +177,7 @@ describe('Razorpay payment helpers & validation', () => {
       expectedTenantId: 'tenant-A',
       expectedPlanCode: 'GROWTH',
       expectedBillingPeriod: 'YEARLY',
-      expectedAmountPaise: 706820,
+      expectedAmountPaise: 599000,
     });
     expect(uncaptured).toMatchObject({ ok: false, status: 402 });
   });

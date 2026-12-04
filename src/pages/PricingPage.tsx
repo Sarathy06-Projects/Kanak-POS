@@ -5,7 +5,6 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import {
-  computeSubscriptionGstQuote as computeGstQuote,
   formatSubscriptionInrPaise as formatInrPaise,
   KANAK_PLAN_CARDS as PLANS,
 } from '../lib/pricing';
@@ -121,12 +120,10 @@ export function PricingPage() {
     ? PLANS.find((p) => p.code === selectedPlan) || null
     : null;
 
-  const checkoutQuote = selectedPlanConfig
-    ? computeGstQuote(
-        billingPeriod === 'MONTHLY'
-          ? selectedPlanConfig.monthlyPricePaise
-          : selectedPlanConfig.yearlyPricePaise
-      )
+  const checkoutPricePaise = selectedPlanConfig
+    ? billingPeriod === 'MONTHLY'
+      ? selectedPlanConfig.monthlyPricePaise
+      : selectedPlanConfig.yearlyPricePaise
     : null;
 
   const isExactSameActivePlan = Boolean(
@@ -137,7 +134,7 @@ export function PricingPage() {
   );
 
   const handleConfirmCheckout = async () => {
-    if (!selectedPlan || !selectedPlanConfig || !checkoutQuote) return;
+    if (!selectedPlan || !selectedPlanConfig || checkoutPricePaise === null) return;
 
     if (!user) {
       try {
@@ -180,7 +177,7 @@ export function PricingPage() {
     trackEvent('begin_checkout', {
       plan: selectedPlan,
       billing_period: billingPeriod,
-      value_inr: checkoutQuote.finalPayablePaise / 100,
+      value_inr: checkoutPricePaise / 100,
     });
 
     try {
@@ -188,7 +185,7 @@ export function PricingPage() {
       const RazorpayCheckout = await ensureRazorpayCheckoutLoaded();
 
       const order = await api.createRazorpayOrder({
-        amount: checkoutQuote.finalPayablePaise,
+        amount: checkoutPricePaise,
         currency: 'INR',
         receipt: `knk_${restaurant.id.replace(/-/g, '').slice(0, 12)}_${Date.now()}`.slice(0, 40),
         planCode: selectedPlan,
@@ -244,7 +241,7 @@ export function PricingPage() {
             trackEvent('purchase', {
               plan: selectedPlan,
               billing_period: billingPeriod,
-              value_inr: checkoutQuote.finalPayablePaise / 100,
+              value_inr: checkoutPricePaise / 100,
               transaction_id: response.razorpay_payment_id,
             });
 
@@ -341,10 +338,6 @@ export function PricingPage() {
               </span>
             </button>
           </div>
-
-          <p className="text-xs font-medium text-[#6E6E73]">
-            GST will be calculated and added at checkout.
-          </p>
         </div>
       </section>
 
@@ -379,8 +372,8 @@ export function PricingPage() {
           const unitDisplay = billingPeriod === 'MONTHLY' ? '/month' : '/year';
           const billingText =
             billingPeriod === 'MONTHLY'
-              ? 'Billed monthly · Excl. GST'
-              : 'Billed yearly · Excl. GST';
+              ? 'Billed monthly'
+              : 'Billed yearly';
           const isCurrentActive = Boolean(
             activeSub &&
               activeSub.planCode === plan.code &&
@@ -465,13 +458,13 @@ export function PricingPage() {
       </section>
 
       <footer className="mx-auto max-w-2xl space-y-1 text-center text-xs text-[#6E6E73]">
-        <p>GST will be calculated and added at checkout. Yearly plans include 2 months free.</p>
+        <p>Yearly plans include 2 months free.</p>
         <p>You can upgrade or change your plan later.</p>
       </footer>
 
       {/* Apple-style Checkout Summary Modal */}
       <Modal
-        open={Boolean(selectedPlanConfig && checkoutQuote)}
+        open={Boolean(selectedPlanConfig && checkoutPricePaise !== null)}
         onClose={() => {
           setSelectedPlan(null);
           setConfirmedSub(null);
@@ -481,11 +474,11 @@ export function PricingPage() {
         title="Checkout Summary"
         maxWidthClass="max-w-md"
       >
-        {selectedPlanConfig && checkoutQuote && (
+        {selectedPlanConfig && checkoutPricePaise !== null && (
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-[#6E6E73]">
-                Review subscription price and applicable 18% GST before confirming.
+                Review the total plan price before confirming.
               </p>
               <KanakLogo className="h-4 w-auto shrink-0" />
             </div>
@@ -515,23 +508,9 @@ export function PricingPage() {
               )}
 
               <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <dt className="text-[#6E6E73]">Subscription price (excl. GST)</dt>
+                <dt className="text-[#6E6E73]">Total payable</dt>
                 <dd className="font-mono-receipt font-medium text-[#1D1D1F]">
-                  {formatInrPaise(checkoutQuote.basePricePaise)}
-                </dd>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <dt className="text-[#6E6E73]">Applicable GST (18%)</dt>
-                <dd className="font-mono-receipt font-medium text-[#3A3A3C]">
-                  +{formatInrPaise(checkoutQuote.gstPaise)}
-                </dd>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 bg-[#F5F5F7]/70 px-4 py-3.5 text-base font-bold">
-                <dt className="text-[#1D1D1F]">Final payable amount</dt>
-                <dd className="font-mono-receipt text-lg text-[#0071E3]">
-                  {formatInrPaise(checkoutQuote.finalPayablePaise)}
+                  {formatInrPaise(checkoutPricePaise)}
                 </dd>
               </div>
             </dl>
