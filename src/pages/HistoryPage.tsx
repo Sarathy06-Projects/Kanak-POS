@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Search, Printer, XCircle, Eye, Trash2, FileEdit, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Search, Printer, XCircle, Eye, Trash2, FileEdit, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import { formatDateTimeInTz, formatMoney } from '../lib/currency';
+import { downloadReceiptPdf } from '../lib/pdf-invoice';
 import type {
   Bill,
   BillItem,
@@ -497,23 +498,39 @@ export function HistoryPage() {
 
               <div className="flex flex-wrap gap-2.5">
                 {selectedDetail.bill.status !== 'DRAFT' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      printReceipt(
-                        {
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printReceipt(
+                          {
+                            restaurant: selectedDetail.restaurant,
+                            bill: selectedDetail.bill,
+                            items: selectedDetail.items,
+                          },
+                          'REPRINT'
+                        )
+                      }
+                      className="apple-btn-primary text-xs"
+                    >
+                      <Printer className="h-4 w-4" />
+                      Reprint Receipt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadReceiptPdf({
                           restaurant: selectedDetail.restaurant,
                           bill: selectedDetail.bill,
                           items: selectedDetail.items,
-                        },
-                        'REPRINT'
-                      )
-                    }
-                    className="apple-btn-primary text-xs"
-                  >
-                    <Printer className="h-4 w-4" />
-                    Reprint Receipt
-                  </button>
+                        })
+                      }
+                      className="apple-btn-secondary text-xs"
+                    >
+                      <Download className="h-4 w-4" />
+                      Download PDF
+                    </button>
+                  </>
                 )}
 
                 {selectedDetail.bill.status === 'DRAFT' && (
@@ -594,6 +611,11 @@ export function HistoryPage() {
               {selectedDetail.bill.status === 'FINALIZED' && (
                 <WhatsappReceiptSender
                   billId={selectedDetail.bill.id}
+                  receiptDoc={{
+                    restaurant: selectedDetail.restaurant,
+                    bill: selectedDetail.bill,
+                    items: selectedDetail.items,
+                  }}
                   connected={waConnected}
                   senderMaskedNumber={waMaskedNumber}
                   initialMessages={selectedDetail.whatsappMessages || []}

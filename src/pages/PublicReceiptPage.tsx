@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Printer, Receipt, ShieldCheck } from 'lucide-react';
+import { Download, Printer, Receipt, ShieldCheck } from 'lucide-react';
 import { fetchPublicDigitalReceipt } from '../lib/api';
-import { bpsToPercentString, formatDateTimeInTz, formatMoney } from '../lib/currency';
+import { formatDateTimeInTz, formatMoney } from '../lib/currency';
+import { downloadPublicReceiptPdf } from '../lib/pdf-invoice';
 import { KanakLogo } from '../components/KanakLogo';
 import type { PublicDigitalReceipt } from '../lib/types';
 
@@ -69,14 +70,24 @@ export function PublicReceiptPage() {
             <ShieldCheck className="h-3.5 w-3.5" />
             Verified Digital Receipt
           </div>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="apple-btn-secondary min-h-9 rounded-full px-3.5 text-xs"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Print / Save PDF
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => downloadPublicReceiptPdf(receipt)}
+              className="apple-btn-primary min-h-9 rounded-full px-3.5 text-xs"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Download PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="apple-btn-secondary min-h-9 rounded-full px-3.5 text-xs"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print
+            </button>
+          </div>
         </div>
 
         <article className="apple-card overflow-hidden p-6 font-mono-receipt text-xs text-[#1D1D1F]">
@@ -156,38 +167,49 @@ export function PublicReceiptPage() {
               <span className="text-[#6E6E73]">Subtotal</span>
               <span>{formatMoney(receipt.subtotalPaise, receipt.currency)}</span>
             </div>
+            {(receipt.itemDiscountPaise ?? 0) > 0 && (
+              <div className="flex justify-between text-[#17722F]">
+                <span>Item Discounts</span>
+                <span>-{formatMoney(receipt.itemDiscountPaise ?? 0, receipt.currency)}</span>
+              </div>
+            )}
             {receipt.discountPaise > 0 && (
               <div className="flex justify-between text-[#17722F]">
-                <span>Discount</span>
+                <span>Bill Discount</span>
                 <span>-{formatMoney(receipt.discountPaise, receipt.currency)}</span>
               </div>
             )}
-            {receipt.taxMode !== 'NONE' && receipt.taxRateBps > 0 && (
+            {(receipt.serviceChargePaise ?? 0) > 0 && (
+              <div className="flex justify-between text-[#6E6E73]">
+                <span>Service Charge</span>
+                <span>{formatMoney(receipt.serviceChargePaise ?? 0, receipt.currency)}</span>
+              </div>
+            )}
+            {receipt.taxPaise > 0 && (
               <>
                 <div className="flex justify-between text-[#6E6E73]">
                   <span>Taxable Value</span>
                   <span>{formatMoney(receipt.taxablePaise, receipt.currency)}</span>
                 </div>
-                {receipt.splitGst ? (
+                {(receipt.igstPaise ?? 0) > 0 ? (
+                  <div className="flex justify-between text-[#6E6E73]">
+                    <span>IGST</span>
+                    <span>{formatMoney(receipt.igstPaise ?? 0, receipt.currency)}</span>
+                  </div>
+                ) : receipt.splitGst ? (
                   <>
                     <div className="flex justify-between text-[#6E6E73]">
-                      <span>CGST ({bpsToPercentString(Math.floor(receipt.taxRateBps / 2))}%)</span>
+                      <span>CGST</span>
                       <span>{formatMoney(receipt.cgstPaise, receipt.currency)}</span>
                     </div>
                     <div className="flex justify-between text-[#6E6E73]">
-                      <span>
-                        SGST (
-                        {bpsToPercentString(receipt.taxRateBps - Math.floor(receipt.taxRateBps / 2))}
-                        %)
-                      </span>
+                      <span>SGST</span>
                       <span>{formatMoney(receipt.sgstPaise, receipt.currency)}</span>
                     </div>
                   </>
                 ) : (
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>
-                      {receipt.taxLabel} ({bpsToPercentString(receipt.taxRateBps)}%)
-                    </span>
+                    <span>{receipt.taxLabel}</span>
                     <span>{formatMoney(receipt.taxPaise, receipt.currency)}</span>
                   </div>
                 )}
@@ -207,6 +229,18 @@ export function PublicReceiptPage() {
               <span>Payment Mode</span>
               <span className="font-semibold text-[#1D1D1F]">{receipt.paymentMethod}</span>
             </div>
+            {receipt.paymentMethod === 'SPLIT' &&
+              receipt.paymentSplits &&
+              receipt.paymentSplits.length > 0 && (
+                <div className="space-y-0.5 text-[10.5px] text-[#6E6E73]">
+                  {receipt.paymentSplits.map((s, idx) => (
+                    <div key={idx} className="flex justify-between">
+                      <span>• {s.method}</span>
+                      <span>{formatMoney(s.amountPaise, receipt.currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
           </div>
 
           <p className="pt-4 text-center text-[11px] text-[#6E6E73]">

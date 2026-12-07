@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Save,
   Upload,
@@ -15,7 +16,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import { bpsToPercentString } from '../lib/currency';
-import type { Restaurant, TaxMode, TenantMember } from '../lib/types';
+import type { GstType, Restaurant, TaxMode, TenantMember } from '../lib/types';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
 
 export function RestaurantSettingsPage() {
@@ -60,6 +61,20 @@ export function RestaurantSettingsPage() {
     initialCached ? bpsToPercentString(initialCached.value.restaurant.taxRateBps) : '5'
   );
   const [splitGst, setSplitGst] = useState(initialCached?.value.restaurant.splitGst ?? true);
+  const [gstType, setGstType] = useState<GstType>(
+    initialCached?.value.restaurant.gstType ?? 'INTRA'
+  );
+  const [serviceChargeEnabled, setServiceChargeEnabled] = useState(
+    initialCached?.value.restaurant.serviceChargeEnabled ?? false
+  );
+  const [serviceChargeRatePercent, setServiceChargeRatePercent] = useState(
+    initialCached?.value.restaurant.serviceChargeRateBps
+      ? bpsToPercentString(initialCached.value.restaurant.serviceChargeRateBps)
+      : '5'
+  );
+  const [enableTableManagement, setEnableTableManagement] = useState(
+    initialCached?.value.restaurant.enableTableManagement ?? false
+  );
   const [maxDiscountPercent, setMaxDiscountPercent] = useState(
     initialCached ? bpsToPercentString(initialCached.value.restaurant.maxDiscountPercentBps) : '25'
   );
@@ -89,6 +104,12 @@ export function RestaurantSettingsPage() {
     setTaxLabel(r.taxLabel);
     setTaxRatePercent(bpsToPercentString(r.taxRateBps));
     setSplitGst(r.splitGst);
+    setGstType(r.gstType ?? 'INTRA');
+    setServiceChargeEnabled(r.serviceChargeEnabled ?? false);
+    setServiceChargeRatePercent(
+      r.serviceChargeRateBps ? bpsToPercentString(r.serviceChargeRateBps) : '5'
+    );
+    setEnableTableManagement(r.enableTableManagement ?? false);
     setMaxDiscountPercent(bpsToPercentString(r.maxDiscountPercentBps));
     setRoundToNearestRupee(r.roundToNearestRupee);
     setReceiptFooter(r.receiptFooter);
@@ -132,6 +153,10 @@ export function RestaurantSettingsPage() {
         taxLabel,
         taxRatePercent: taxMode === 'NONE' ? '0' : taxRatePercent,
         splitGst,
+        gstType,
+        serviceChargeEnabled,
+        serviceChargeRatePercent: serviceChargeEnabled ? serviceChargeRatePercent : '0',
+        enableTableManagement,
         maxDiscountPercent,
         roundToNearestRupee,
         receiptFooter,
@@ -501,16 +526,80 @@ export function RestaurantSettingsPage() {
               </div>
 
               {taxMode !== 'NONE' && (
-                <div className="flex items-center justify-between gap-4 px-6 py-4">
-                  <div>
-                    <div className="text-[13.5px] font-medium text-[#1D1D1F]">
-                      Split into CGST + SGST
+                <>
+                  <div className="flex flex-col gap-2 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-[#1D1D1F]">GST Supply Type</div>
+                      <div className="text-xs text-[#6E6E73]">
+                        Intra-state (CGST + SGST) or Inter-state (IGST)
+                      </div>
                     </div>
-                    <div className="text-xs text-[#6E6E73]">Equal split on receipts</div>
+                    <AppleSegmented
+                      value={gstType}
+                      onChange={(v) => setGstType(v as GstType)}
+                      options={[
+                        { value: 'INTRA', label: 'CGST + SGST' },
+                        { value: 'INTER', label: 'IGST' },
+                      ]}
+                    />
                   </div>
-                  <AppleSwitch checked={splitGst} onChange={setSplitGst} label="Split GST" />
-                </div>
+
+                  {gstType === 'INTRA' && (
+                    <div className="flex items-center justify-between gap-4 px-6 py-4">
+                      <div>
+                        <div className="text-[13.5px] font-medium text-[#1D1D1F]">
+                          Split into CGST + SGST
+                        </div>
+                        <div className="text-xs text-[#6E6E73]">Equal split on receipts</div>
+                      </div>
+                      <AppleSwitch checked={splitGst} onChange={setSplitGst} label="Split GST" />
+                    </div>
+                  )}
+                </>
               )}
+
+              <div className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="text-[13.5px] font-medium text-[#1D1D1F]">
+                    Optional Service Charge
+                  </div>
+                  <div className="text-xs text-[#6E6E73]">
+                    Apply default service charge % on dine-in / counter bills
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {serviceChargeEnabled && (
+                    <input
+                      type="text"
+                      value={serviceChargeRatePercent}
+                      onChange={(e) => setServiceChargeRatePercent(e.target.value)}
+                      placeholder="5"
+                      aria-label="Service charge percentage"
+                      className="apple-input h-9 w-20 text-right font-mono-receipt text-xs"
+                    />
+                  )}
+                  <AppleSwitch
+                    checked={serviceChargeEnabled}
+                    onChange={setServiceChargeEnabled}
+                    label="Service Charge"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-6 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-[#1D1D1F]">
+                    Dine-in Table Management
+                  </div>
+                  <div className="text-xs text-[#6E6E73]">
+                    {enableTableManagement ? 'Currently enabled' : 'Currently disabled'} · Manage
+                    tables &amp; toggle in the Tables menu
+                  </div>
+                </div>
+                <Link to="/tables" className="apple-btn-secondary min-h-9 shrink-0 px-3.5 text-xs">
+                  Open Tables →
+                </Link>
+              </div>
 
               <div className="flex items-center justify-between gap-4 px-6 py-4">
                 <div>

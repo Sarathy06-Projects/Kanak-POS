@@ -10,6 +10,7 @@ import { onboardingRoutes } from './routes/onboarding.js';
 import { paymentRoutes } from './routes/payments.js';
 import { printRoutes } from './routes/prints.js';
 import { subscriptionRoutes } from './routes/subscriptions.js';
+import { tableRoutes } from './routes/tables.js';
 import { whatsappProtectedRoutes, whatsappPublicRoutes } from './routes/whatsapp.js';
 
 export function createApp() {
@@ -80,6 +81,7 @@ export function createApp() {
   app.route('/', menuRoutes);
   app.route('/', billRoutes);
   app.route('/', printRoutes);
+  app.route('/', tableRoutes);
   app.route('/', subscriptionRoutes);
   app.route('/', paymentRoutes);
   app.route('/', whatsappProtectedRoutes);

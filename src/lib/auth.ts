@@ -1,5 +1,8 @@
 import { createAuthClient } from '@neon/neon-js/auth';
 import { BetterAuthReactAdapter } from '@neon/neon-js/auth/react/adapters';
+import { buildGoogleOAuthCallbacks, formatOAuthCallbackError } from './oauth-helpers';
+
+export { buildGoogleOAuthCallbacks, formatOAuthCallbackError };
 
 const neonAuthUrl = import.meta.env.VITE_NEON_AUTH_URL;
 if (!neonAuthUrl) {
@@ -260,4 +263,57 @@ export async function getActiveSessionToken(forceRefresh = false): Promise<strin
   });
   inFlightTokenPromise = promise;
   return promise;
+}
+
+interface SocialSignInApi {
+  social: (input: {
+    provider: 'google';
+    callbackURL: string;
+    newUserCallbackURL?: string;
+    errorCallbackURL?: string;
+  }) => Promise<AuthResult<{ url?: string; redirect?: boolean }>>;
+}
+
+export async function signInWithGoogle(options: {
+  nextPath?: string | null;
+  mode?: 'signin' | 'signup';
+}): Promise<void> {
+  const origin = window.location.origin;
+  const { callbackURL, newUserCallbackURL, errorCallbackURL } = buildGoogleOAuthCallbacks(
+    origin,
+    options.nextPath,
+    options.mode ?? 'signin'
+  );
+
+  // Set session hint before external OAuth redirect so AuthContext checks session on return
+  setAuthSessionHint(true);
+
+  const signInApi = authClient.signIn as unknown as SocialSignInApi;
+  const res = await signInApi.social({
+    provider: 'google',
+    callbackURL,
+    newUserCallbackURL,
+    errorCallbackURL,
+  });
+
+  if (res?.error) {
+    setAuthSessionHint(false);
+    throw res.error;
+  }
+
+  const redirectUrl = res?.data?.url;
+  if (redirectUrl && typeof redirectUrl === 'string') {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(redirectUrl);
+    } catch {
+      setAuthSessionHint(false);
+      throw new Error('Invalid OAuth authorization URL returned by auth server');
+    }
+    if (parsedUrl.protocol !== 'https:') {
+      setAuthSessionHint(false);
+      throw new Error('Unsafe OAuth authorization URL protocol');
+    }
+    window.location.assign(parsedUrl.toString());
+  }
 }

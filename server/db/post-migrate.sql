@@ -3,7 +3,58 @@ ALTER TABLE public.restaurants
   ADD COLUMN IF NOT EXISTS fssai_number text,
   ADD COLUMN IF NOT EXISTS show_phone_on_receipt boolean NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS show_gstin_on_receipt boolean NOT NULL DEFAULT true,
-  ADD COLUMN IF NOT EXISTS show_fssai_on_receipt boolean NOT NULL DEFAULT true;
+  ADD COLUMN IF NOT EXISTS show_fssai_on_receipt boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS gst_type text NOT NULL DEFAULT 'INTRA',
+  ADD COLUMN IF NOT EXISTS service_charge_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS service_charge_rate_bps integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS enable_table_management boolean NOT NULL DEFAULT false;
+
+ALTER TABLE public.categories
+  ADD COLUMN IF NOT EXISTS tax_mode text,
+  ADD COLUMN IF NOT EXISTS tax_rate_bps integer;
+
+ALTER TABLE public.menu_items
+  ADD COLUMN IF NOT EXISTS tax_mode text,
+  ADD COLUMN IF NOT EXISTS tax_rate_bps integer;
+
+ALTER TABLE public.bills
+  ADD COLUMN IF NOT EXISTS igst_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS gst_type_snapshot text NOT NULL DEFAULT 'INTRA',
+  ADD COLUMN IF NOT EXISTS service_charge_rate_bps_snapshot integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS service_charge_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS item_discount_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS payment_splits jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS cash_tendered_paise integer,
+  ADD COLUMN IF NOT EXISTS change_due_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS order_type text NOT NULL DEFAULT 'TAKEAWAY',
+  ADD COLUMN IF NOT EXISTS table_id uuid,
+  ADD COLUMN IF NOT EXISTS table_name_snapshot text;
+
+ALTER TABLE public.bill_items
+  ADD COLUMN IF NOT EXISTS discount_type text NOT NULL DEFAULT 'NONE',
+  ADD COLUMN IF NOT EXISTS discount_value_bps integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS discount_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS taxable_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS tax_mode_snapshot text NOT NULL DEFAULT 'EXCLUSIVE',
+  ADD COLUMN IF NOT EXISTS tax_rate_bps_snapshot integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS tax_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS cgst_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS sgst_paise integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS igst_paise integer NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS public.restaurant_tables (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  section text NOT NULL DEFAULT 'Main Hall',
+  capacity integer NOT NULL DEFAULT 4,
+  status text NOT NULL DEFAULT 'AVAILABLE',
+  current_bill_id uuid,
+  display_order integer NOT NULL DEFAULT 0,
+  is_active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 
 -- Force RLS so even table owners cannot accidentally bypass when role switches,
 -- and grant restricted app role access to public schema tables.
@@ -28,6 +79,17 @@ ALTER TABLE public.receipt_links FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_messages FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_webhook_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.message_usage FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.restaurant_tables ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.restaurant_tables FORCE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'restaurant_tables' AND policyname = 'restaurant_tables_tenant_all') THEN
+    CREATE POLICY restaurant_tables_tenant_all ON public.restaurant_tables AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+END $$;
 
 -- Concurrency-safe, tenant-scoped atomic bill number allocator.
 -- Uses SECURITY DEFINER so both OWNER and CASHIER roles can allocate the next
@@ -106,9 +168,14 @@ BEGIN
        OR NEW.tax_paise <> OLD.tax_paise
        OR NEW.cgst_paise <> OLD.cgst_paise
        OR NEW.sgst_paise <> OLD.sgst_paise
+       OR NEW.igst_paise <> OLD.igst_paise
+       OR NEW.service_charge_paise <> OLD.service_charge_paise
+       OR NEW.item_discount_paise <> OLD.item_discount_paise
        OR NEW.round_off_paise <> OLD.round_off_paise
        OR NEW.total_paise <> OLD.total_paise
        OR NEW.payment_method <> OLD.payment_method
+       OR NEW.cash_tendered_paise IS DISTINCT FROM OLD.cash_tendered_paise
+       OR NEW.change_due_paise <> OLD.change_due_paise
        OR NEW.finalized_at IS DISTINCT FROM OLD.finalized_at
        OR NEW.created_by_user_id <> OLD.created_by_user_id THEN
       RAISE EXCEPTION 'Cannot alter financial snapshot of a finalized bill during cancellation';
@@ -181,10 +248,11 @@ BEGIN
   END IF;
 
   SELECT bill_number, status, finalized_at, created_at,
-         subtotal_paise, discount_paise, taxable_paise, tax_paise,
-         cgst_paise, sgst_paise, round_off_paise, total_paise,
+         subtotal_paise, discount_paise, item_discount_paise, service_charge_paise,
+         taxable_paise, tax_paise, cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
          tax_mode_snapshot, tax_label_snapshot, tax_rate_bps_snapshot, split_gst_snapshot,
-         currency, payment_method, customer_name
+         gst_type_snapshot, currency, payment_method, payment_splits,
+         cash_tendered_paise, change_due_paise, order_type, table_name_snapshot, customer_name
   INTO v_bill
   FROM public.bills
   WHERE id = v_link.bill_id AND restaurant_id = v_link.restaurant_id
@@ -208,6 +276,14 @@ BEGIN
         'itemName', item_name_snapshot,
         'unitPricePaise', unit_price_paise_snapshot,
         'quantity', quantity,
+        'discountPaise', discount_paise,
+        'taxablePaise', taxable_paise,
+        'taxRateBps', tax_rate_bps_snapshot,
+        'taxMode', tax_mode_snapshot,
+        'taxPaise', tax_paise,
+        'cgstPaise', cgst_paise,
+        'sgstPaise', sgst_paise,
+        'igstPaise', igst_paise,
         'lineTotalPaise', line_total_paise
       )
       ORDER BY created_at ASC
@@ -225,18 +301,27 @@ BEGIN
     'createdAt', v_bill.created_at,
     'subtotalPaise', v_bill.subtotal_paise,
     'discountPaise', v_bill.discount_paise,
+    'itemDiscountPaise', v_bill.item_discount_paise,
+    'serviceChargePaise', v_bill.service_charge_paise,
     'taxablePaise', v_bill.taxable_paise,
     'taxPaise', v_bill.tax_paise,
     'cgstPaise', v_bill.cgst_paise,
     'sgstPaise', v_bill.sgst_paise,
+    'igstPaise', v_bill.igst_paise,
     'roundOffPaise', v_bill.round_off_paise,
     'totalPaise', v_bill.total_paise,
     'taxMode', v_bill.tax_mode_snapshot,
     'taxLabel', v_bill.tax_label_snapshot,
     'taxRateBps', v_bill.tax_rate_bps_snapshot,
     'splitGst', v_bill.split_gst_snapshot,
+    'gstType', v_bill.gst_type_snapshot,
     'currency', v_bill.currency,
     'paymentMethod', v_bill.payment_method,
+    'paymentSplits', v_bill.payment_splits,
+    'cashTenderedPaise', v_bill.cash_tendered_paise,
+    'changeDuePaise', v_bill.change_due_paise,
+    'orderType', v_bill.order_type,
+    'tableName', v_bill.table_name_snapshot,
     'customerName', v_bill.customer_name,
     'restaurantName', v_rest.name,
     'restaurantAddress', v_rest.address,

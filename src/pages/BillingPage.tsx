@@ -10,6 +10,10 @@ import {
   Save,
   RotateCcw,
   MessageCircle,
+  Download,
+  ArrowRightLeft,
+  Clock,
+  Tag,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -17,10 +21,25 @@ import { api } from '../lib/api';
 import {
   bpsToPercentString,
   computeCartPreview,
+  formatDateTimeInTz,
   formatMoney,
   paiseToInputString,
+  parseDecimalToPaiseClient,
 } from '../lib/currency';
-import type { Category, MenuItem, PaymentMethod, ReceiptDocument } from '../lib/types';
+import { downloadReceiptPdf } from '../lib/pdf-invoice';
+import type {
+  Bill,
+  Category,
+  GstType,
+  MenuItem,
+  OrderType,
+  PaymentMethod,
+  PaymentSplit,
+  ReceiptDocument,
+  RestaurantTable,
+  SplitPaymentMethod,
+  TaxMode,
+} from '../lib/types';
 import { Modal } from '../components/Modal';
 import { ReceiptTemplate } from '../components/ReceiptTemplate';
 import { AppleSegmented } from '../components/AppleControls';
@@ -31,6 +50,8 @@ interface CartRow {
   name: string;
   unitPricePaise: number;
   quantity: number;
+  discountMode?: 'NONE' | 'PERCENT' | 'FLAT';
+  discountInput?: string;
 }
 
 interface PersistedDraftCart {
@@ -157,57 +178,118 @@ const CartLineRow = memo(function CartLineRow({
   currency,
   onAdjust,
   onRemove,
+  onDiscountChange,
 }: {
   row: CartRow;
   currency: string;
   onAdjust: (menuItemId: string, delta: number) => void;
   onRemove: (menuItemId: string) => void;
+  onDiscountChange: (
+    menuItemId: string,
+    mode: 'NONE' | 'PERCENT' | 'FLAT',
+    input: string
+  ) => void;
 }) {
+  const [showDisc, setShowDisc] = useState(
+    Boolean(row.discountMode && row.discountMode !== 'NONE')
+  );
+  const discMode = row.discountMode || 'NONE';
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.05] bg-[#F5F5F7]/75 px-3 py-2.5 sm:flex-nowrap">
-      <div className="min-w-0 flex-1 basis-[140px]">
-        <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">{row.name}</div>
-        <div className="font-mono-receipt text-[11.5px] text-[#6E6E73]">
-          {formatMoney(row.unitPricePaise, currency)} × {row.quantity}
+    <div className="rounded-xl border border-black/[0.05] bg-[#F5F5F7]/75 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap">
+        <div className="min-w-0 flex-1 basis-[130px]">
+          <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">{row.name}</div>
+          <div className="flex items-center gap-2 font-mono-receipt text-[11.5px] text-[#6E6E73]">
+            <span>
+              {formatMoney(row.unitPricePaise, currency)} × {row.quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowDisc((p) => !p)}
+              className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-sans text-[10px] font-semibold ${
+                discMode !== 'NONE'
+                  ? 'bg-[#34C759]/15 text-[#17722F]'
+                  : 'bg-black/[0.05] text-[#6E6E73] hover:text-[#1D1D1F]'
+              }`}
+              title="Item discount"
+            >
+              <Tag className="h-2.5 w-2.5" />
+              {discMode === 'PERCENT' && row.discountInput
+                ? `-${row.discountInput}%`
+                : discMode === 'FLAT' && row.discountInput
+                  ? `-₹${row.discountInput}`
+                  : 'Disc'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5 rounded-full border border-black/[0.07] bg-white p-0.5 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => onAdjust(row.menuItemId, -1)}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
+              aria-label={`Decrease ${row.name}`}
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <span className="w-6 text-center font-mono-receipt text-xs font-bold tabular-nums text-[#1D1D1F]">
+              {row.quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAdjust(row.menuItemId, 1)}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
+              aria-label={`Increase ${row.name}`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="w-[72px] text-right font-mono-receipt text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
+            {formatMoney(row.unitPricePaise * row.quantity, currency)}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onRemove(row.menuItemId)}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#86868B] hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
+            aria-label={`Remove ${row.name}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5">
-        <div className="flex items-center gap-0.5 rounded-full border border-black/[0.07] bg-white p-0.5 shadow-2xs">
-          <button
-            type="button"
-            onClick={() => onAdjust(row.menuItemId, -1)}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
-            aria-label={`Decrease ${row.name}`}
+      {showDisc && (
+        <div className="mt-2 flex items-center gap-2 border-t border-black/[0.05] pt-2 text-[11px]">
+          <select
+            value={discMode}
+            onChange={(e) =>
+              onDiscountChange(
+                row.menuItemId,
+                e.target.value as 'NONE' | 'PERCENT' | 'FLAT',
+                e.target.value === 'NONE' ? '' : row.discountInput || ''
+              )
+            }
+            className="h-7 rounded-lg border border-black/[0.1] bg-white px-2 text-[11px] font-medium"
           >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <span className="w-6 text-center font-mono-receipt text-xs font-bold tabular-nums text-[#1D1D1F]">
-            {row.quantity}
-          </span>
-          <button
-            type="button"
-            onClick={() => onAdjust(row.menuItemId, 1)}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-[#3A3A3C] hover:bg-black/[0.06]"
-            aria-label={`Increase ${row.name}`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+            <option value="NONE">No Disc</option>
+            <option value="PERCENT">% Off</option>
+            <option value="FLAT">₹ Off</option>
+          </select>
+          {discMode !== 'NONE' && (
+            <input
+              type="text"
+              value={row.discountInput || ''}
+              onChange={(e) => onDiscountChange(row.menuItemId, discMode, e.target.value)}
+              placeholder={discMode === 'PERCENT' ? '10' : '20'}
+              className="h-7 w-20 rounded-lg border border-black/[0.1] bg-white px-2 text-right font-mono-receipt text-[11px]"
+            />
+          )}
         </div>
-
-        <div className="w-[72px] text-right font-mono-receipt text-[13px] font-semibold tabular-nums text-[#1D1D1F]">
-          {formatMoney(row.unitPricePaise * row.quantity, currency)}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onRemove(row.menuItemId)}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#86868B] hover:bg-[#FF3B30]/10 hover:text-[#FF3B30]"
-          aria-label={`Remove ${row.name}`}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      )}
     </div>
   );
 });
@@ -263,7 +345,30 @@ export function BillingPage() {
   const [submitting, setSubmitting] = useState(false);
   const [finalizedReceipt, setFinalizedReceipt] = useState<ReceiptDocument | null>(null);
 
+  // Enhanced billing state: tables, held bills, split payments, cash change, GST type, service charge
+  const [orderType, setOrderType] = useState<OrderType>('TAKEAWAY');
+  const [tables, setTables] = useState<RestaurantTable[]>([]);
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [heldBills, setHeldBills] = useState<Bill[]>([]);
+  const [heldModalOpen, setHeldModalOpen] = useState(false);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferToTableId, setTransferToTableId] = useState<string>('');
+  const [transferring, setTransferring] = useState(false);
+
+  const [gstType, setGstType] = useState<GstType>(() => restaurant?.gstType ?? 'INTRA');
+  const [applyServiceCharge, setApplyServiceCharge] = useState<boolean>(
+    () => Boolean(restaurant?.serviceChargeEnabled)
+  );
+  const [paymentSplits, setPaymentSplits] = useState<
+    Array<{ method: SplitPaymentMethod; amountInput: string }>
+  >([
+    { method: 'CASH', amountInput: '' },
+    { method: 'UPI', amountInput: '' },
+  ]);
+  const [cashTenderedInput, setCashTenderedInput] = useState('');
+
   const currency = restaurant?.currency || 'INR';
+  const tz = restaurant?.timezone || 'Asia/Kolkata';
 
   useEffect(() => {
     const key = getCartStorageKey(restaurant?.id);
@@ -285,6 +390,12 @@ export function BillingPage() {
   useEffect(() => {
     let cancelled = false;
     const draftId = searchParams.get('draft');
+    const tableParam = searchParams.get('table');
+
+    if (tableParam && !draftId) {
+      setSelectedTableId(tableParam);
+      setOrderType('DINE_IN');
+    }
 
     const load = async () => {
       try {
@@ -307,9 +418,28 @@ export function BillingPage() {
                 name: bi.itemNameSnapshot,
                 unitPricePaise: bi.unitPricePaiseSnapshot,
                 quantity: bi.quantity,
+                discountMode: bi.discountType || 'NONE',
+                discountInput:
+                  bi.discountType === 'PERCENT' && bi.discountValueBps
+                    ? bpsToPercentString(bi.discountValueBps)
+                    : bi.discountType === 'FLAT' && bi.discountPaise
+                      ? paiseToInputString(bi.discountPaise)
+                      : '',
               }))
           );
           setPaymentMethod(billRes.bill.paymentMethod);
+          if (billRes.bill.paymentSplits && billRes.bill.paymentSplits.length >= 2) {
+            setPaymentSplits(
+              billRes.bill.paymentSplits.map((s) => ({
+                method: s.method,
+                amountInput: paiseToInputString(s.amountPaise),
+              }))
+            );
+          }
+          setOrderType(billRes.bill.orderType || 'TAKEAWAY');
+          setSelectedTableId(billRes.bill.tableId || null);
+          if (billRes.bill.gstTypeSnapshot) setGstType(billRes.bill.gstTypeSnapshot);
+          setApplyServiceCharge((billRes.bill.serviceChargeRateBpsSnapshot ?? 0) > 0);
           setCustomerName(billRes.bill.customerName || '');
           setBillNote(billRes.bill.billNote || '');
           if (billRes.bill.discountType === 'PERCENT') {
@@ -420,6 +550,96 @@ export function BillingPage() {
     setCart((prev) => prev.filter((row) => row.menuItemId !== menuItemId));
   }, []);
 
+  const updateLineDiscount = useCallback(
+    (menuItemId: string, mode: 'NONE' | 'PERCENT' | 'FLAT', input: string) => {
+      setCart((prev) =>
+        prev.map((row) =>
+          row.menuItemId === menuItemId
+            ? { ...row, discountMode: mode, discountInput: input }
+            : row
+        )
+      );
+    },
+    []
+  );
+
+  const loadWorkspaceExtras = useCallback(async () => {
+    try {
+      const [draftsRes, tablesRes] = await Promise.all([
+        api.listBills({ status: 'DRAFT', limit: 30 }),
+        restaurant?.enableTableManagement ? api.listTables() : Promise.resolve({ tables: [] }),
+      ]);
+      setHeldBills(draftsRes.bills);
+      setTables(tablesRes.tables);
+    } catch {
+      // Non-blocking
+    }
+  }, [restaurant?.enableTableManagement]);
+
+  useEffect(() => {
+    loadWorkspaceExtras();
+  }, [loadWorkspaceExtras]);
+
+  const loadDraftById = useCallback(
+    async (billId: string) => {
+      try {
+        const res = await api.getBill(billId);
+        if (res.bill.status !== 'DRAFT') {
+          showToast('This bill is no longer a draft', 'info');
+          return;
+        }
+        setDraftBillId(res.bill.id);
+        setCart(
+          res.items
+            .filter((bi) => bi.menuItemId)
+            .map((bi) => ({
+              menuItemId: bi.menuItemId!,
+              name: bi.itemNameSnapshot,
+              unitPricePaise: bi.unitPricePaiseSnapshot,
+              quantity: bi.quantity,
+              discountMode: bi.discountType || 'NONE',
+              discountInput:
+                bi.discountType === 'PERCENT' && bi.discountValueBps
+                  ? bpsToPercentString(bi.discountValueBps)
+                  : bi.discountType === 'FLAT' && bi.discountPaise
+                    ? paiseToInputString(bi.discountPaise)
+                    : '',
+            }))
+        );
+        setPaymentMethod(res.bill.paymentMethod);
+        if (res.bill.paymentSplits && res.bill.paymentSplits.length >= 2) {
+          setPaymentSplits(
+            res.bill.paymentSplits.map((s) => ({
+              method: s.method,
+              amountInput: paiseToInputString(s.amountPaise),
+            }))
+          );
+        }
+        setOrderType(res.bill.orderType || 'TAKEAWAY');
+        setSelectedTableId(res.bill.tableId || null);
+        if (res.bill.gstTypeSnapshot) setGstType(res.bill.gstTypeSnapshot);
+        setApplyServiceCharge((res.bill.serviceChargeRateBpsSnapshot ?? 0) > 0);
+        setCustomerName(res.bill.customerName || '');
+        setBillNote(res.bill.billNote || '');
+        if (res.bill.discountType === 'PERCENT') {
+          setDiscountMode('PERCENT');
+          setDiscountInput(bpsToPercentString(res.bill.discountValueBps));
+        } else if (res.bill.discountType === 'FLAT') {
+          setDiscountMode('FLAT');
+          setDiscountInput(paiseToInputString(res.bill.discountPaise));
+        } else {
+          setDiscountMode('NONE');
+          setDiscountInput('');
+        }
+        setHeldModalOpen(false);
+        showToast('Draft bill loaded into counter', 'success');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Failed to load draft bill', 'error');
+      }
+    },
+    [showToast]
+  );
+
   const resetCartForNextBill = () => {
     const key = getCartStorageKey(restaurant?.id);
     if (key) {
@@ -435,6 +655,15 @@ export function BillingPage() {
     setDiscountMode('NONE');
     setDiscountInput('');
     setPaymentMethod('CASH');
+    setPaymentSplits([
+      { method: 'CASH', amountInput: '' },
+      { method: 'UPI', amountInput: '' },
+    ]);
+    setCashTenderedInput('');
+    setOrderType(restaurant?.enableTableManagement && selectedTableId ? 'DINE_IN' : 'TAKEAWAY');
+    setSelectedTableId(null);
+    setGstType(restaurant?.gstType ?? 'INTRA');
+    setApplyServiceCharge(Boolean(restaurant?.serviceChargeEnabled));
     setCustomerName('');
     setBillNote('');
     setCustomerPhone('');
@@ -446,30 +675,76 @@ export function BillingPage() {
     }
   };
 
+  const categoryTaxMap = useMemo(() => {
+    const map = new Map<string, { taxMode: TaxMode | null; taxRateBps: number | null }>();
+    for (const c of categories) {
+      map.set(c.id, { taxMode: c.taxMode ?? null, taxRateBps: c.taxRateBps ?? null });
+    }
+    return map;
+  }, [categories]);
+
+  const itemByIdMap = useMemo(() => {
+    const map = new Map<string, MenuItem>();
+    for (const it of items) {
+      map.set(it.id, it);
+    }
+    return map;
+  }, [items]);
+
   const preview = useMemo(() => {
     return computeCartPreview(
-      cart.map((c) => ({
-        ...c,
-        lineTotalPaise: c.unitPricePaise * c.quantity,
-      })),
+      cart.map((c) => {
+        const mi = itemByIdMap.get(c.menuItemId);
+        const catTax = mi ? categoryTaxMap.get(mi.categoryId) : undefined;
+        return {
+          ...c,
+          lineTotalPaise: c.unitPricePaise * c.quantity,
+          taxModeOverride: mi?.taxMode ?? catTax?.taxMode ?? null,
+          taxRateBpsOverride: mi?.taxRateBps ?? catTax?.taxRateBps ?? null,
+        };
+      }),
       discountMode,
       discountInput,
       {
         taxMode: restaurant?.taxMode || 'EXCLUSIVE',
         taxRateBps: restaurant?.taxRateBps ?? 500,
         splitGst: restaurant?.splitGst ?? true,
+        gstType,
+        serviceChargeRateBps: applyServiceCharge ? (restaurant?.serviceChargeRateBps ?? 0) : 0,
         maxDiscountPercentBps: restaurant?.maxDiscountPercentBps ?? 2500,
         roundToNearestRupee: restaurant?.roundToNearestRupee ?? false,
       }
     );
-  }, [cart, discountMode, discountInput, restaurant]);
+  }, [cart, discountMode, discountInput, restaurant, gstType, applyServiceCharge, itemByIdMap, categoryTaxMap]);
 
-  const buildDiscountPayload = () => {
-    if (discountMode === 'PERCENT' && discountInput.trim()) {
-      return { type: 'PERCENT' as const, percent: discountInput.trim() };
+  const cashTenderedPaise = useMemo(() => {
+    if (!cashTenderedInput.trim()) return null;
+    return parseDecimalToPaiseClient(cashTenderedInput);
+  }, [cashTenderedInput]);
+
+  const cashPortionPaise = useMemo(() => {
+    if (paymentMethod === 'CASH') return preview.totalPaise;
+    if (paymentMethod === 'SPLIT') {
+      return paymentSplits.reduce((sum, s) => {
+        if (s.method !== 'CASH') return sum;
+        const p = parseDecimalToPaiseClient(s.amountInput || '0');
+        return sum + (p ?? 0);
+      }, 0);
     }
-    if (discountMode === 'FLAT' && discountInput.trim()) {
-      return { type: 'FLAT' as const, amount: discountInput.trim() };
+    return 0;
+  }, [paymentMethod, paymentSplits, preview.totalPaise]);
+
+  const changeDuePaise = useMemo(() => {
+    if (cashTenderedPaise === null || cashPortionPaise <= 0) return 0;
+    return Math.max(0, cashTenderedPaise - cashPortionPaise);
+  }, [cashTenderedPaise, cashPortionPaise]);
+
+  const buildDiscountPayload = (mode = discountMode, val = discountInput) => {
+    if (mode === 'PERCENT' && val.trim()) {
+      return { type: 'PERCENT' as const, percent: val.trim() };
+    }
+    if (mode === 'FLAT' && val.trim()) {
+      return { type: 'FLAT' as const, amount: val.trim() };
     }
     return { type: 'NONE' as const };
   };
@@ -484,22 +759,69 @@ export function BillingPage() {
       return;
     }
 
+    let resolvedSplits: PaymentSplit[] = [];
+    if (paymentMethod === 'SPLIT') {
+      for (const s of paymentSplits) {
+        const paise = parseDecimalToPaiseClient(s.amountInput || '0');
+        if (paise === null || paise <= 0) {
+          showToast('Enter valid positive amounts for all split payments', 'error');
+          return;
+        }
+        resolvedSplits.push({ method: s.method, amountPaise: paise });
+      }
+      const splitSum = resolvedSplits.reduce((acc, s) => acc + s.amountPaise, 0);
+      if (action === 'FINALIZE' && splitSum !== preview.totalPaise) {
+        showToast(
+          `Split amounts (${formatMoney(splitSum, currency)}) must equal Grand Total (${formatMoney(preview.totalPaise, currency)})`,
+          'error'
+        );
+        return;
+      }
+    }
+
+    if (
+      action === 'FINALIZE' &&
+      cashTenderedPaise !== null &&
+      cashPortionPaise > 0 &&
+      cashTenderedPaise < cashPortionPaise
+    ) {
+      showToast('Cash tendered cannot be less than cash payable amount', 'error');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await api.saveOrFinalizeBill({
         action,
         billId: draftBillId ?? undefined,
         idempotencyKey: action === 'FINALIZE' ? idempotencyKey : undefined,
-        items: cart.map((c) => ({ menuItemId: c.menuItemId, quantity: c.quantity })),
+        items: cart.map((c) => ({
+          menuItemId: c.menuItemId,
+          quantity: c.quantity,
+          discount: buildDiscountPayload(c.discountMode || 'NONE', c.discountInput || ''),
+        })),
         discount: buildDiscountPayload(),
         paymentMethod,
+        paymentSplits: paymentMethod === 'SPLIT' ? resolvedSplits : [],
+        cashTenderedPaise,
+        orderType: selectedTableId ? 'DINE_IN' : orderType,
+        tableId: selectedTableId,
+        gstType,
+        applyServiceCharge,
         customerName: customerName.trim() || undefined,
         billNote: billNote.trim() || undefined,
       });
 
+      await loadWorkspaceExtras();
+
       if (action === 'DRAFT') {
         setDraftBillId(res.bill.id);
-        showToast('Draft bill saved', 'success');
+        showToast(
+          selectedTableId
+            ? `Draft held for ${res.bill.tableNameSnapshot || 'table'}`
+            : 'Draft bill saved',
+          'success'
+        );
       } else {
         const key = getCartStorageKey(restaurant?.id);
         if (key) {
@@ -590,12 +912,87 @@ export function BillingPage() {
               /
             </kbd>
           </div>
+          <button
+            type="button"
+            onClick={() => setHeldModalOpen(true)}
+            className="apple-btn-secondary min-h-11 rounded-full px-4 text-xs"
+          >
+            <Clock className="h-4 w-4 text-[#0071E3]" />
+            Held ({heldBills.length})
+          </button>
           {effectiveRole === 'OWNER' && (
             <Link to="/menu" className="apple-btn-secondary min-h-11 rounded-full">
               Edit Menu
             </Link>
           )}
         </div>
+
+        {/* Optional Dine-in Table Board */}
+        {restaurant?.enableTableManagement && tables.length > 0 && (
+          <div className="mb-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-3">
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#1D1D1F]">
+                Tables ({tables.filter((t) => t.status === 'AVAILABLE').length} available)
+              </span>
+              {selectedTableId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTableId(null);
+                    setOrderType('TAKEAWAY');
+                  }}
+                  className="font-semibold text-[#0071E3] hover:underline"
+                >
+                  Switch to Takeaway
+                </button>
+              )}
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {tables
+                .filter((t) => t.isActive)
+                .map((t) => {
+                  const isSelected = selectedTableId === t.id;
+                  const isOccupied = t.status === 'OCCUPIED';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        if (isOccupied && t.currentBillId && t.currentBillId !== draftBillId) {
+                          loadDraftById(t.currentBillId);
+                        } else {
+                          setSelectedTableId(t.id);
+                          setOrderType('DINE_IN');
+                        }
+                      }}
+                      className={`shrink-0 rounded-xl border px-3 py-2 text-left text-xs transition-all ${
+                        isSelected
+                          ? 'border-[#0071E3] bg-[#0071E3] text-white shadow-xs'
+                          : isOccupied
+                            ? 'border-[#FF9500]/40 bg-[#FF9500]/12 text-[#8F4A00]'
+                            : 'border-black/[0.08] bg-white text-[#1D1D1F] hover:border-[#0071E3]/50'
+                      }`}
+                    >
+                      <div className="font-bold">{t.name}</div>
+                      <div
+                        className={`text-[10px] ${
+                          isSelected
+                            ? 'text-white/85'
+                            : isOccupied
+                              ? 'font-semibold text-[#B25E00]'
+                              : 'text-[#17722F]'
+                        }`}
+                      >
+                        {isOccupied && t.currentBill
+                          ? formatMoney(t.currentBill.totalPaise, currency)
+                          : 'Available'}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        )}
 
         {/* Category Pills */}
         <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
@@ -660,24 +1057,64 @@ export function BillingPage() {
         id="billing-cart-panel"
         className="apple-card flex h-fit min-w-0 flex-col p-4 sm:p-5 lg:sticky lg:top-20 lg:col-span-5"
       >
-        <div className="mb-3.5 flex items-center justify-between border-b border-black/[0.06] pb-3.5">
-          <div>
-            <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[#1D1D1F]">
-              {draftBillId ? 'Editing Draft Bill' : 'Current Bill'}
-            </h2>
-            <p className="text-xs text-[#6E6E73]">
-              {totalCartItems} items selected
-            </p>
+        <div className="mb-3.5 space-y-2.5 border-b border-black/[0.06] pb-3.5">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-[17px] font-semibold tracking-[-0.02em] text-[#1D1D1F]">
+                {draftBillId ? 'Editing Draft Bill' : 'Current Bill'}
+              </h2>
+              <p className="text-xs text-[#6E6E73]">
+                {totalCartItems} items selected
+                {selectedTableId
+                  ? ` · Table ${tables.find((t) => t.id === selectedTableId)?.name || ''}`
+                  : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {draftBillId &&
+                selectedTableId &&
+                restaurant?.enableTableManagement &&
+                tables.some((t) => t.status === 'AVAILABLE' && t.id !== selectedTableId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstAvail = tables.find(
+                        (t) => t.status === 'AVAILABLE' && t.isActive && t.id !== selectedTableId
+                      );
+                      setTransferToTableId(firstAvail?.id || '');
+                      setTransferModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#0071E3]/10 px-3 py-1.5 text-xs font-semibold text-[#0071E3] hover:bg-[#0071E3]/18"
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5" />
+                    Transfer
+                  </button>
+                )}
+              {cart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setClearModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#FF3B30]/10 px-3 py-1.5 text-xs font-semibold text-[#C41E15] transition-colors hover:bg-[#FF3B30]/18"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
-          {cart.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setClearModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-[#FF3B30]/10 px-3 py-1.5 text-xs font-semibold text-[#C41E15] transition-colors hover:bg-[#FF3B30]/18"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Clear Bill
-            </button>
+
+          {!selectedTableId && (
+            <AppleSegmented
+              size="sm"
+              fullWidth
+              value={orderType}
+              onChange={(v) => setOrderType(v as OrderType)}
+              options={[
+                { value: 'TAKEAWAY', label: 'Takeaway' },
+                { value: 'DINE_IN', label: 'Dine-In' },
+                { value: 'DELIVERY', label: 'Delivery' },
+              ]}
+            />
           )}
         </div>
 
@@ -695,6 +1132,7 @@ export function BillingPage() {
                 currency={currency}
                 onAdjust={adjustQuantity}
                 onRemove={removeLine}
+                onDiscountChange={updateLineDiscount}
               />
             ))
           )}
@@ -784,21 +1222,148 @@ export function BillingPage() {
             )}
           </div>
 
+          {restaurant && (restaurant.serviceChargeRateBps ?? 0) > 0 && (
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 px-3 py-2 text-xs">
+              <span className="font-medium text-[#3A3A3C]">
+                Apply Service Charge ({bpsToPercentString(restaurant.serviceChargeRateBps ?? 0)}%)
+              </span>
+              <input
+                type="checkbox"
+                checked={applyServiceCharge}
+                onChange={(e) => setApplyServiceCharge(e.target.checked)}
+                className="h-4 w-4 rounded border-black/25 accent-[#0071E3]"
+              />
+            </label>
+          )}
+
           <div>
-            <div className="mb-1.5 text-xs font-semibold text-[#6E6E73]">
-              Payment Method (Recorded Only)
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[#6E6E73]">
+              <span>Payment Method</span>
+              {restaurant && restaurant.taxMode !== 'NONE' && (
+                <button
+                  type="button"
+                  onClick={() => setGstType((g) => (g === 'INTRA' ? 'INTER' : 'INTRA'))}
+                  className="text-[11px] font-semibold text-[#0071E3] hover:underline"
+                >
+                  {gstType === 'INTRA' ? 'CGST+SGST' : 'IGST (Inter-state)'}
+                </button>
+              )}
             </div>
             <AppleSegmented
               value={paymentMethod}
-              onChange={setPaymentMethod}
+              onChange={(m) => setPaymentMethod(m)}
               fullWidth
               options={[
                 { value: 'CASH', label: 'Cash' },
                 { value: 'UPI', label: 'UPI' },
                 { value: 'CARD', label: 'Card' },
+                { value: 'SPLIT', label: 'Split' },
               ]}
             />
           </div>
+
+          {paymentMethod === 'SPLIT' && (
+            <div className="space-y-2 rounded-xl border border-black/[0.07] bg-[#F5F5F7]/70 p-3 text-xs">
+              <div className="flex items-center justify-between font-semibold text-[#3A3A3C]">
+                <span>Split Payment Breakdown</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const first = parseDecimalToPaiseClient(paymentSplits[0]?.amountInput || '0') || 0;
+                    const rem = Math.max(0, preview.totalPaise - first);
+                    setPaymentSplits((prev) =>
+                      prev.map((s, idx) =>
+                        idx === 1 ? { ...s, amountInput: paiseToInputString(rem) } : s
+                      )
+                    );
+                  }}
+                  className="text-[11px] font-semibold text-[#0071E3] hover:underline"
+                >
+                  Auto-balance
+                </button>
+              </div>
+              {paymentSplits.map((split, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <select
+                    value={split.method}
+                    onChange={(e) =>
+                      setPaymentSplits((prev) =>
+                        prev.map((s, i) =>
+                          i === idx ? { ...s, method: e.target.value as SplitPaymentMethod } : s
+                        )
+                      )
+                    }
+                    className="h-8 rounded-lg border border-black/[0.1] bg-white px-2 text-xs font-medium"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="CARD">Card</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={split.amountInput}
+                    onChange={(e) =>
+                      setPaymentSplits((prev) =>
+                        prev.map((s, i) => (i === idx ? { ...s, amountInput: e.target.value } : s))
+                      )
+                    }
+                    placeholder="Amount"
+                    className="h-8 flex-1 rounded-lg border border-black/[0.1] bg-white px-2.5 text-right font-mono-receipt text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(paymentMethod === 'CASH' ||
+            (paymentMethod === 'SPLIT' && paymentSplits.some((s) => s.method === 'CASH'))) &&
+            preview.totalPaise > 0 && (
+              <div className="space-y-2 rounded-xl border border-black/[0.06] bg-[#F5F5F7]/70 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#3A3A3C]">Cash Tendered</span>
+                  <input
+                    type="text"
+                    value={cashTenderedInput}
+                    onChange={(e) => setCashTenderedInput(e.target.value)}
+                    placeholder={paiseToInputString(cashPortionPaise)}
+                    className="h-8 w-28 rounded-lg border border-black/[0.12] bg-white px-2.5 text-right font-mono-receipt text-xs font-semibold"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCashTenderedInput(paiseToInputString(cashPortionPaise))}
+                    className="rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#1D1D1F] hover:border-[#0071E3]"
+                  >
+                    Exact
+                  </button>
+                  {[100, 200, 500, 2000].map((note) => (
+                    <button
+                      key={note}
+                      type="button"
+                      onClick={() => setCashTenderedInput(String(note))}
+                      className="rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[10.5px] font-semibold text-[#1D1D1F] hover:border-[#0071E3]"
+                    >
+                      ₹{note}
+                    </button>
+                  ))}
+                </div>
+                {cashTenderedPaise !== null && (
+                  <div className="flex items-center justify-between border-t border-black/[0.06] pt-1.5 font-semibold">
+                    <span className="text-[#6E6E73]">Change Due</span>
+                    <span
+                      className={`font-mono-receipt ${
+                        cashTenderedPaise < cashPortionPaise ? 'text-[#C41E15]' : 'text-[#17722F]'
+                      }`}
+                    >
+                      {cashTenderedPaise < cashPortionPaise
+                        ? `Short ${formatMoney(cashPortionPaise - cashTenderedPaise, currency)}`
+                        : formatMoney(changeDuePaise, currency)}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
           {/* Ledger Breakdown */}
           <div className="space-y-1.5 rounded-2xl border border-black/[0.05] bg-[#F5F5F7] p-4 text-xs tabular-nums">
@@ -808,40 +1373,55 @@ export function BillingPage() {
                 {formatMoney(preview.subtotalPaise, currency)}
               </span>
             </div>
+            {preview.itemDiscountPaise > 0 && (
+              <div className="flex justify-between text-[#1E8E3E]">
+                <span>Item Discounts</span>
+                <span className="font-mono-receipt font-medium">
+                  -{formatMoney(preview.itemDiscountPaise, currency)}
+                </span>
+              </div>
+            )}
             {preview.discountPaise > 0 && (
               <div className="flex justify-between text-[#1E8E3E]">
-                <span>Discount</span>
+                <span>Bill Discount</span>
                 <span className="font-mono-receipt font-medium">
                   -{formatMoney(preview.discountPaise, currency)}
                 </span>
               </div>
             )}
-            {restaurant && restaurant.taxMode !== 'NONE' && restaurant.taxRateBps > 0 && (
+            {preview.serviceChargePaise > 0 && (
+              <div className="flex justify-between text-[#6E6E73]">
+                <span>Service Charge</span>
+                <span className="font-mono-receipt font-medium text-[#1D1D1F]">
+                  {formatMoney(preview.serviceChargePaise, currency)}
+                </span>
+              </div>
+            )}
+            {preview.taxPaise > 0 && (
               <>
                 <div className="flex justify-between text-[#86868B]">
-                  <span>
-                    Taxable Value ({restaurant.taxMode === 'INCLUSIVE' ? 'Incl.' : 'Excl.'})
-                  </span>
+                  <span>Taxable Value</span>
                   <span className="font-mono-receipt">
                     {formatMoney(preview.taxablePaise, currency)}
                   </span>
                 </div>
-                {restaurant.splitGst ? (
+                {preview.igstPaise > 0 ? (
+                  <div className="flex justify-between text-[#6E6E73]">
+                    <span>IGST</span>
+                    <span className="font-mono-receipt">
+                      {formatMoney(preview.igstPaise, currency)}
+                    </span>
+                  </div>
+                ) : restaurant?.splitGst ? (
                   <>
                     <div className="flex justify-between text-[#6E6E73]">
-                      <span>CGST ({bpsToPercentString(Math.floor(restaurant.taxRateBps / 2))}%)</span>
+                      <span>CGST</span>
                       <span className="font-mono-receipt">
                         {formatMoney(preview.cgstPaise, currency)}
                       </span>
                     </div>
                     <div className="flex justify-between text-[#6E6E73]">
-                      <span>
-                        SGST (
-                        {bpsToPercentString(
-                          restaurant.taxRateBps - Math.floor(restaurant.taxRateBps / 2)
-                        )}
-                        %)
-                      </span>
+                      <span>SGST</span>
                       <span className="font-mono-receipt">
                         {formatMoney(preview.sgstPaise, currency)}
                       </span>
@@ -849,9 +1429,7 @@ export function BillingPage() {
                   </>
                 ) : (
                   <div className="flex justify-between text-[#6E6E73]">
-                    <span>
-                      {restaurant.taxLabel} ({bpsToPercentString(restaurant.taxRateBps)}%)
-                    </span>
+                    <span>{restaurant?.taxLabel || 'GST'}</span>
                     <span className="font-mono-receipt">
                       {formatMoney(preview.taxPaise, currency)}
                     </span>
@@ -981,6 +1559,7 @@ export function BillingPage() {
 
             <WhatsappReceiptSender
               billId={finalizedReceipt.bill.id}
+              receiptDoc={finalizedReceipt}
               initialPhone={customerPhone}
               initialConsent={whatsappConsent}
               connected={waConnected}
@@ -988,6 +1567,14 @@ export function BillingPage() {
             />
 
             <div className="flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => downloadReceiptPdf(finalizedReceipt)}
+                className="apple-btn-secondary"
+              >
+                <Download className="h-4 w-4" />
+                Download PDF
+              </button>
               <button
                 type="button"
                 onClick={() => printReceipt(finalizedReceipt, 'REPRINT')}
@@ -1006,6 +1593,111 @@ export function BillingPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Held / Draft Bills Quick Resume Modal */}
+      <Modal
+        open={heldModalOpen}
+        onClose={() => setHeldModalOpen(false)}
+        title={`Held / Draft Bills (${heldBills.length})`}
+      >
+        {heldBills.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[#6E6E73]">
+            No held bills right now. Use &ldquo;Save Draft&rdquo; to hold any bill for later.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {heldBills.map((hb) => (
+              <div
+                key={hb.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.08] bg-[#F5F5F7]/70 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#1D1D1F]">
+                    {hb.tableNameSnapshot
+                      ? `Table ${hb.tableNameSnapshot}`
+                      : hb.customerName || 'Walk-in Draft'}
+                  </div>
+                  <div className="text-[11px] text-[#6E6E73]">
+                    {formatDateTimeInTz(hb.updatedAt, tz)} ·{' '}
+                    <span className="font-mono-receipt font-semibold text-[#1D1D1F]">
+                      {formatMoney(hb.totalPaise, hb.currency)}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => loadDraftById(hb.id)}
+                  className="apple-btn-primary min-h-9 shrink-0 px-3.5 text-xs"
+                >
+                  Resume
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* Transfer Table Modal */}
+      <Modal
+        open={transferModalOpen}
+        onClose={() => setTransferModalOpen(false)}
+        title="Transfer Bill to Another Table"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+              Select Available Destination Table
+            </label>
+            <select
+              value={transferToTableId}
+              onChange={(e) => setTransferToTableId(e.target.value)}
+              className="apple-input"
+            >
+              {tables
+                .filter((t) => t.status === 'AVAILABLE' && t.isActive && t.id !== selectedTableId)
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} ({t.section} · {t.capacity} seats)
+                  </option>
+                ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTransferModalOpen(false)}
+              className="apple-btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={transferring || !transferToTableId || !selectedTableId}
+              onClick={async () => {
+                if (!selectedTableId || !transferToTableId) return;
+                setTransferring(true);
+                try {
+                  await api.transferTable(selectedTableId, transferToTableId);
+                  setSelectedTableId(transferToTableId);
+                  await loadWorkspaceExtras();
+                  setTransferModalOpen(false);
+                  showToast('Bill transferred to new table', 'success');
+                } catch (err) {
+                  showToast(
+                    err instanceof Error ? err.message : 'Failed to transfer table',
+                    'error'
+                  );
+                } finally {
+                  setTransferring(false);
+                }
+              }}
+              className="apple-btn-primary"
+            >
+              {transferring ? 'Transferring...' : 'Confirm Transfer'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

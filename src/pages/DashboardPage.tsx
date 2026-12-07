@@ -10,11 +10,13 @@ import {
   XCircle,
   FileEdit,
   ChevronRight,
+  Download,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
 import { formatDateTimeInTz, formatMoney } from '../lib/currency';
+import { downloadReceiptPdf } from '../lib/pdf-invoice';
 import type { Bill, DashboardData, ReceiptDocument } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { ReceiptTemplate } from '../components/ReceiptTemplate';
@@ -268,13 +270,21 @@ export function DashboardPage() {
                 items={previewDoc.items}
               />
             </div>
-            <div className="flex justify-end gap-2.5">
+            <div className="flex flex-wrap justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => setPreviewDoc(null)}
                 className="apple-btn-secondary"
               >
                 Close
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadReceiptPdf(previewDoc)}
+                className="apple-btn-secondary"
+              >
+                <Download className="h-4 w-4" />
+                Download PDF
               </button>
               <button
                 type="button"

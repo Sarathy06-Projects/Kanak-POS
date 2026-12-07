@@ -10,16 +10,21 @@ import type {
   BillingPeriod,
   Category,
   DashboardData,
+  GstType,
   MeResponse,
   MenuItem,
+  OrderType,
   PaperWidth,
   PaymentMethod,
+  PaymentSplit,
   PlanCode,
   PrinterRoute,
   PrintJob,
   PublicDigitalReceipt,
   ReceiptAlignment,
+  ReportsSummaryResponse,
   Restaurant,
+  RestaurantTable,
   TaxMode,
   TenantMember,
   TenantSubscription,
@@ -165,6 +170,10 @@ export const api = {
     taxLabel: string;
     taxRatePercent: string;
     splitGst: boolean;
+    gstType?: GstType;
+    serviceChargeEnabled?: boolean;
+    serviceChargeRatePercent?: string;
+    enableTableManagement?: boolean;
     maxDiscountPercent: string;
     roundToNearestRupee: boolean;
     receiptFooter: string;
@@ -245,7 +254,12 @@ export const api = {
       forceRefresh
     ),
 
-  createCategory: async (data: { name: string; isActive?: boolean }) => {
+  createCategory: async (data: {
+    name: string;
+    isActive?: boolean;
+    taxMode?: TaxMode | null;
+    taxRateBps?: string | number | null;
+  }) => {
     const res = await apiRequest<{ category: Category }>('/categories', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -254,7 +268,15 @@ export const api = {
     return res;
   },
 
-  updateCategory: async (id: string, data: { name: string; isActive: boolean }) => {
+  updateCategory: async (
+    id: string,
+    data: {
+      name: string;
+      isActive: boolean;
+      taxMode?: TaxMode | null;
+      taxRateBps?: string | number | null;
+    }
+  ) => {
     const res = await apiRequest<{ category: Category }>(`/categories/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -285,6 +307,8 @@ export const api = {
     name: string;
     price: string;
     isAvailable: boolean;
+    taxMode?: TaxMode | null;
+    taxRateBps?: string | number | null;
     description?: string;
     imageUrl?: string;
   }) => {
@@ -303,6 +327,8 @@ export const api = {
       name: string;
       price: string;
       isAvailable: boolean;
+      taxMode?: TaxMode | null;
+      taxRateBps?: string | number | null;
       description?: string;
       imageUrl?: string;
     }
@@ -336,12 +362,25 @@ export const api = {
     action: 'DRAFT' | 'FINALIZE';
     billId?: string;
     idempotencyKey?: string;
-    items: Array<{ menuItemId: string; quantity: number }>;
+    items: Array<{
+      menuItemId: string;
+      quantity: number;
+      discount?:
+        | { type: 'NONE' }
+        | { type: 'PERCENT'; percent: string }
+        | { type: 'FLAT'; amount: string };
+    }>;
     discount:
       | { type: 'NONE' }
       | { type: 'PERCENT'; percent: string }
       | { type: 'FLAT'; amount: string };
     paymentMethod: PaymentMethod;
+    paymentSplits?: PaymentSplit[];
+    cashTenderedPaise?: number | null;
+    orderType?: OrderType;
+    tableId?: string | null;
+    gstType?: GstType;
+    applyServiceCharge?: boolean;
     customerName?: string;
     billNote?: string;
   }) => {
@@ -356,6 +395,72 @@ export const api = {
     });
     invalidateTenantCache(getStoredTenantId(), 'dashboard');
     return res;
+  },
+
+  listTables: () => apiRequest<{ tables: RestaurantTable[] }>('/tables'),
+
+  updateTableSettings: async (enableTableManagement: boolean) => {
+    const res = await apiRequest<{ restaurant: Restaurant }>('/tables/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ enableTableManagement }),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  createTable: (data: { name: string; section?: string; capacity?: number }) =>
+    apiRequest<{ table: RestaurantTable }>('/tables', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateTable: (
+    id: string,
+    data: { name?: string; section?: string; capacity?: number; isActive?: boolean }
+  ) =>
+    apiRequest<{ table: RestaurantTable }>(`/tables/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  deleteTable: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/tables/${id}`, {
+      method: 'DELETE',
+    }),
+
+  transferTable: (fromTableId: string, toTableId: string) =>
+    apiRequest<{ bill: Bill; fromTableId: string; toTableId: string }>('/tables/transfer', {
+      method: 'POST',
+      body: JSON.stringify({ fromTableId, toTableId }),
+    }),
+
+  saveTableOrder: async (
+    tableId: string,
+    data: {
+      mode?: 'APPEND' | 'REPLACE';
+      items: Array<{ menuItemId: string; quantity: number }>;
+      customerName?: string;
+      billNote?: string;
+    }
+  ) => {
+    const res = await apiRequest<{
+      table: RestaurantTable;
+      bill: Bill;
+      items: BillItem[];
+    }>(`/tables/${tableId}/order`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'dashboard');
+    return res;
+  },
+
+  getReportsSummary: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const query = qs.toString();
+    return apiRequest<ReportsSummaryResponse>(`/reports/summary${query ? `?${query}` : ''}`);
   },
 
   listBills: (params?: {

@@ -1,4 +1,4 @@
-import type { TaxMode } from './types';
+import type { GstType, TaxMode } from './types';
 
 const moneyFormatterCache = new Map<string, Intl.NumberFormat>();
 
@@ -74,15 +74,22 @@ export interface CartPreviewLine {
   unitPricePaise: number;
   quantity: number;
   lineTotalPaise: number;
+  discountMode?: 'NONE' | 'PERCENT' | 'FLAT';
+  discountInput?: string;
+  taxModeOverride?: TaxMode | null;
+  taxRateBpsOverride?: number | null;
 }
 
 export interface CartPreviewTotals {
   subtotalPaise: number;
+  itemDiscountPaise: number;
   discountPaise: number;
+  serviceChargePaise: number;
   taxablePaise: number;
   taxPaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  igstPaise: number;
   roundOffPaise: number;
   totalPaise: number;
   discountError: string | null;
@@ -96,27 +103,75 @@ export function computeCartPreview(
     taxMode: TaxMode;
     taxRateBps: number;
     splitGst: boolean;
+    gstType?: GstType;
+    serviceChargeRateBps?: number;
     maxDiscountPercentBps: number;
     roundToNearestRupee: boolean;
   }
 ): CartPreviewTotals {
-  const subtotalBig = lines.reduce(
-    (sum, item) => sum + BigInt(item.unitPricePaise) * BigInt(item.quantity),
-    0n
-  );
-  const subtotalPaise = Number(subtotalBig);
+  const gstType: GstType = config.gstType === 'INTER' ? 'INTER' : 'INTRA';
+  const serviceChargeRateBps = Math.max(0, Math.trunc(config.serviceChargeRateBps ?? 0));
 
-  let discountPaise = 0;
+  let subtotalBig = 0n;
+  let itemDiscountPaise = 0;
   let discountError: string | null = null;
 
-  if (subtotalPaise > 0 && discountMode === 'PERCENT') {
+  const prepared = lines.map((item) => {
+    const grossLine = Number(BigInt(item.unitPricePaise) * BigInt(item.quantity));
+    subtotalBig += BigInt(grossLine);
+
+    let itemDisc = 0;
+    const itemMode = item.discountMode || 'NONE';
+    const itemInput = item.discountInput || '';
+    if (grossLine > 0 && itemMode === 'PERCENT') {
+      const bps = parsePercentToBpsClient(itemInput);
+      if (bps === null) {
+        discountError = `Invalid item discount % for ${item.name}`;
+      } else {
+        itemDisc = divRoundHalfUp(BigInt(grossLine) * BigInt(bps), 10_000n);
+      }
+    } else if (grossLine > 0 && itemMode === 'FLAT') {
+      const paise = parseDecimalToPaiseClient(itemInput);
+      if (paise === null) {
+        discountError = `Invalid item discount amount for ${item.name}`;
+      } else {
+        itemDisc = paise;
+      }
+    }
+    if (itemDisc > grossLine) {
+      discountError = `Item discount exceeds price for ${item.name}`;
+      itemDisc = grossLine;
+    }
+    itemDiscountPaise += itemDisc;
+
+    const effectiveTaxMode: TaxMode = item.taxModeOverride ?? config.taxMode;
+    const effectiveTaxRateBps =
+      effectiveTaxMode === 'NONE'
+        ? 0
+        : item.taxRateBpsOverride !== undefined && item.taxRateBpsOverride !== null
+          ? item.taxRateBpsOverride
+          : config.taxRateBps;
+
+    return {
+      grossLine,
+      netAfterItemDisc: grossLine - itemDisc,
+      effectiveTaxMode,
+      effectiveTaxRateBps,
+    };
+  });
+
+  const subtotalPaise = Number(subtotalBig);
+  const netAfterItemDiscounts = Math.max(0, subtotalPaise - itemDiscountPaise);
+
+  let discountPaise = 0;
+  if (netAfterItemDiscounts > 0 && discountMode === 'PERCENT') {
     const bps = parsePercentToBpsClient(discountInput);
     if (bps === null) {
       discountError = 'Enter a valid percentage (0-100)';
     } else {
-      discountPaise = divRoundHalfUp(subtotalBig * BigInt(bps), 10_000n);
+      discountPaise = divRoundHalfUp(BigInt(netAfterItemDiscounts) * BigInt(bps), 10_000n);
     }
-  } else if (subtotalPaise > 0 && discountMode === 'FLAT') {
+  } else if (netAfterItemDiscounts > 0 && discountMode === 'FLAT') {
     const paise = parseDecimalToPaiseClient(discountInput);
     if (paise === null) {
       discountError = 'Enter a valid rupee amount';
@@ -125,40 +180,81 @@ export function computeCartPreview(
     }
   }
 
-  if (discountPaise > subtotalPaise) {
+  if (discountPaise > netAfterItemDiscounts) {
     discountError = 'Discount exceeds subtotal';
-    discountPaise = subtotalPaise;
+    discountPaise = netAfterItemDiscounts;
   }
 
   const maxAllowedBig = (subtotalBig * BigInt(config.maxDiscountPercentBps)) / 10_000n;
-  if (!discountError && BigInt(discountPaise) > maxAllowedBig) {
+  if (!discountError && BigInt(itemDiscountPaise + discountPaise) > maxAllowedBig) {
     discountError = `Max allowed discount is ${bpsToPercentString(config.maxDiscountPercentBps)}%`;
   }
 
-  const netPaise = Math.max(0, subtotalPaise - discountPaise);
-  let taxablePaise = netPaise;
-  let taxPaise = 0;
-  let preRoundTotal = netPaise;
-
-  if (config.taxMode === 'EXCLUSIVE' && config.taxRateBps > 0) {
-    taxablePaise = netPaise;
-    taxPaise = divRoundHalfUp(BigInt(taxablePaise) * BigInt(config.taxRateBps), 10_000n);
-    preRoundTotal = taxablePaise + taxPaise;
-  } else if (config.taxMode === 'INCLUSIVE' && config.taxRateBps > 0) {
-    preRoundTotal = netPaise;
-    taxablePaise = divRoundHalfUp(
-      BigInt(preRoundTotal) * 10_000n,
-      10_000n + BigInt(config.taxRateBps)
-    );
-    taxPaise = preRoundTotal - taxablePaise;
+  const allocatedBillDiscounts = new Array<number>(prepared.length).fill(0);
+  if (discountPaise > 0 && netAfterItemDiscounts > 0) {
+    let allocatedSum = 0;
+    for (let i = 0; i < prepared.length; i++) {
+      if (i === prepared.length - 1) {
+        allocatedBillDiscounts[i] = discountPaise - allocatedSum;
+      } else {
+        const share = divRoundHalfUp(
+          BigInt(discountPaise) * BigInt(prepared[i].netAfterItemDisc),
+          BigInt(netAfterItemDiscounts)
+        );
+        allocatedBillDiscounts[i] = share;
+        allocatedSum += share;
+      }
+    }
   }
 
+  let taxablePaise = 0;
+  let taxPaise = 0;
   let cgstPaise = 0;
   let sgstPaise = 0;
-  if (taxPaise > 0 && config.splitGst) {
-    cgstPaise = Math.floor(taxPaise / 2);
-    sgstPaise = taxPaise - cgstPaise;
-  }
+  let igstPaise = 0;
+  let totalLinePayable = 0;
+
+  prepared.forEach((entry, idx) => {
+    const itemNet = Math.max(0, entry.netAfterItemDisc - allocatedBillDiscounts[idx]);
+    const mode = entry.effectiveTaxMode;
+    const rateBps = entry.effectiveTaxRateBps;
+
+    let itemTaxable = itemNet;
+    let itemTax = 0;
+    let itemGross = itemNet;
+
+    if (mode === 'EXCLUSIVE' && rateBps > 0) {
+      itemTaxable = itemNet;
+      itemTax = divRoundHalfUp(BigInt(itemTaxable) * BigInt(rateBps), 10_000n);
+      itemGross = itemTaxable + itemTax;
+    } else if (mode === 'INCLUSIVE' && rateBps > 0) {
+      itemGross = itemNet;
+      itemTaxable = divRoundHalfUp(BigInt(itemGross) * 10_000n, 10_000n + BigInt(rateBps));
+      itemTax = itemGross - itemTaxable;
+    }
+
+    if (itemTax > 0) {
+      if (gstType === 'INTER') {
+        igstPaise += itemTax;
+      } else if (config.splitGst) {
+        const cgst = Math.floor(itemTax / 2);
+        cgstPaise += cgst;
+        sgstPaise += itemTax - cgst;
+      }
+    }
+
+    taxablePaise += itemTaxable;
+    taxPaise += itemTax;
+    totalLinePayable += itemGross;
+  });
+
+  const netAfterAllDiscounts = Math.max(0, netAfterItemDiscounts - discountPaise);
+  const serviceChargePaise =
+    serviceChargeRateBps > 0
+      ? divRoundHalfUp(BigInt(netAfterAllDiscounts) * BigInt(serviceChargeRateBps), 10_000n)
+      : 0;
+
+  const preRoundTotal = totalLinePayable + serviceChargePaise;
 
   let roundOffPaise = 0;
   let totalPaise = preRoundTotal;
@@ -171,11 +267,14 @@ export function computeCartPreview(
 
   return {
     subtotalPaise,
+    itemDiscountPaise,
     discountPaise,
+    serviceChargePaise,
     taxablePaise,
     taxPaise,
     cgstPaise,
     sgstPaise,
+    igstPaise,
     roundOffPaise,
     totalPaise,
     discountError,

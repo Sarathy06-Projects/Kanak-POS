@@ -1,11 +1,19 @@
 export type TenantRole = 'OWNER' | 'CASHIER';
 export type TaxMode = 'NONE' | 'EXCLUSIVE' | 'INCLUSIVE';
-export type PaymentMethod = 'CASH' | 'UPI' | 'CARD';
+export type GstType = 'INTRA' | 'INTER';
+export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'SPLIT';
+export type SplitPaymentMethod = 'CASH' | 'UPI' | 'CARD';
+export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
 export type BillStatus = 'DRAFT' | 'FINALIZED' | 'CANCELLED';
 export type PaperWidth = '58mm' | '80mm';
 export type ReceiptAlignment = 'LEFT' | 'CENTER';
 export type PrinterRoute = 'BROWSER' | 'EDGE_HUB';
 export type DiscountType = 'NONE' | 'PERCENT' | 'FLAT';
+
+export interface PaymentSplit {
+  method: SplitPaymentMethod;
+  amountPaise: number;
+}
 
 export interface AuthUser {
   id: string;
@@ -40,6 +48,10 @@ export interface Restaurant {
   taxLabel: string;
   taxRateBps: number;
   splitGst: boolean;
+  gstType?: GstType;
+  serviceChargeEnabled?: boolean;
+  serviceChargeRateBps?: number;
+  enableTableManagement?: boolean;
   maxDiscountPercentBps: number;
   roundToNearestRupee: boolean;
   receiptFooter: string;
@@ -72,6 +84,8 @@ export interface Category {
   name: string;
   displayOrder: number;
   isActive: boolean;
+  taxMode?: TaxMode | null;
+  taxRateBps?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -83,10 +97,36 @@ export interface MenuItem {
   name: string;
   pricePaise: number;
   isAvailable: boolean;
+  taxMode?: TaxMode | null;
+  taxRateBps?: number | null;
   description: string | null;
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RestaurantTable {
+  id: string;
+  restaurantId: string;
+  name: string;
+  section: string;
+  capacity: number;
+  status: 'AVAILABLE' | 'OCCUPIED';
+  currentBillId: string | null;
+  displayOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  currentBill?: {
+    id: string;
+    tableId: string | null;
+    totalPaise: number;
+    itemCount?: number;
+    customerName: string | null;
+    billNote?: string | null;
+    createdAt: string;
+    updatedAt: string;
+  } | null;
 }
 
 export interface Bill {
@@ -96,13 +136,18 @@ export interface Bill {
   status: BillStatus;
   idempotencyKey: string | null;
   subtotalPaise: number;
+  itemDiscountPaise?: number;
   discountType: DiscountType;
   discountValueBps: number;
   discountPaise: number;
+  serviceChargeRateBpsSnapshot?: number;
+  serviceChargePaise?: number;
   taxablePaise: number;
   taxPaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  igstPaise?: number;
+  gstTypeSnapshot?: GstType;
   roundOffPaise: number;
   totalPaise: number;
   taxModeSnapshot: TaxMode;
@@ -111,6 +156,12 @@ export interface Bill {
   splitGstSnapshot: boolean;
   currency: string;
   paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[];
+  cashTenderedPaise?: number | null;
+  changeDuePaise?: number;
+  orderType?: OrderType;
+  tableId?: string | null;
+  tableNameSnapshot?: string | null;
   customerName: string | null;
   billNote: string | null;
   latestWhatsappStatus?: WhatsappMessageStatus | null;
@@ -133,6 +184,16 @@ export interface BillItem {
   itemNameSnapshot: string;
   unitPricePaiseSnapshot: number;
   quantity: number;
+  discountType?: DiscountType;
+  discountValueBps?: number;
+  discountPaise?: number;
+  taxablePaise?: number;
+  taxModeSnapshot?: TaxMode;
+  taxRateBpsSnapshot?: number;
+  taxPaise?: number;
+  cgstPaise?: number;
+  sgstPaise?: number;
+  igstPaise?: number;
   taxTreatmentSnapshot: string;
   lineTotalPaise: number;
   createdAt: string;
@@ -289,18 +350,27 @@ export interface PublicDigitalReceipt {
   createdAt: string;
   subtotalPaise: number;
   discountPaise: number;
+  itemDiscountPaise?: number;
+  serviceChargePaise?: number;
   taxablePaise: number;
   taxPaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  igstPaise?: number;
   roundOffPaise: number;
   totalPaise: number;
   taxMode: TaxMode;
   taxLabel: string;
   taxRateBps: number;
   splitGst: boolean;
+  gstType?: GstType;
   currency: string;
   paymentMethod: PaymentMethod;
+  paymentSplits?: PaymentSplit[];
+  cashTenderedPaise?: number | null;
+  changeDuePaise?: number;
+  orderType?: OrderType;
+  tableName?: string | null;
   customerName: string | null;
   restaurantName: string;
   restaurantAddress: string | null;
@@ -315,6 +385,67 @@ export interface PublicDigitalReceipt {
     itemName: string;
     unitPricePaise: number;
     quantity: number;
+    discountPaise?: number;
+    taxablePaise?: number;
+    taxRateBps?: number;
+    taxMode?: TaxMode;
+    taxPaise?: number;
+    cgstPaise?: number;
+    sgstPaise?: number;
+    igstPaise?: number;
     lineTotalPaise: number;
+  }>;
+}
+
+export interface ReportsSummaryResponse {
+  from: string;
+  to: string;
+  timezone: string;
+  currency: string;
+  summary: {
+    finalizedCount: number;
+    cancelledCount: number;
+    cancelledPaise: number;
+    grossSalesPaise: number;
+    itemDiscountPaise: number;
+    billDiscountPaise: number;
+    totalDiscountPaise: number;
+    serviceChargePaise: number;
+    taxablePaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    igstPaise: number;
+    totalTaxPaise: number;
+    roundOffPaise: number;
+    netSalesPaise: number;
+    averageBillPaise: number;
+  };
+  paymentBreakdown: Array<{
+    method: string;
+    count: number;
+    amountPaise: number;
+  }>;
+  itemSales: Array<{
+    itemName: string;
+    quantitySold: number;
+    grossPaise: number;
+    discountPaise: number;
+    taxablePaise: number;
+    taxPaise: number;
+  }>;
+  gstSlabs: Array<{
+    taxRateBps: number;
+    taxMode: string;
+    taxablePaise: number;
+    cgstPaise: number;
+    sgstPaise: number;
+    igstPaise: number;
+    taxPaise: number;
+  }>;
+  dailyTrend: Array<{
+    day: string;
+    billCount: number;
+    netSalesPaise: number;
+    taxPaise: number;
   }>;
 }

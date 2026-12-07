@@ -54,6 +54,8 @@ menuRoutes.post('/categories', requireOwner, async (c) => {
         restaurantId: ctx.tenantId,
         name: parsed.data.name,
         isActive: parsed.data.isActive,
+        taxMode: parsed.data.taxMode ?? null,
+        taxRateBps: parsed.data.taxRateBps ?? null,
         displayOrder: maxOrder + 1,
       })
       .returning();
@@ -82,6 +84,8 @@ menuRoutes.put('/categories/:id', requireOwner, async (c) => {
       .set({
         name: parsed.data.name,
         isActive: parsed.data.isActive,
+        taxMode: parsed.data.taxMode !== undefined ? parsed.data.taxMode : undefined,
+        taxRateBps: parsed.data.taxRateBps !== undefined ? parsed.data.taxRateBps : undefined,
         updatedAt: new Date(),
       })
       .where(and(eq(categories.id, id), eq(categories.restaurantId, ctx.tenantId)))
@@ -198,6 +202,8 @@ menuRoutes.post('/menu-items', requireOwner, async (c) => {
         name: input.name,
         pricePaise: input.price,
         isAvailable: input.isAvailable,
+        taxMode: input.taxMode ?? null,
+        taxRateBps: input.taxRateBps ?? null,
         description: input.description || null,
         imageUrl: input.imageUrl || null,
       })
@@ -254,6 +260,8 @@ menuRoutes.put('/menu-items/:id', requireOwner, async (c) => {
         name: input.name,
         pricePaise: input.price,
         isAvailable: input.isAvailable,
+        taxMode: input.taxMode ?? null,
+        taxRateBps: input.taxRateBps ?? null,
         description: input.description || null,
         imageUrl: input.imageUrl || null,
         updatedAt: new Date(),

@@ -51,6 +51,10 @@ export const restaurants = pgTable(
     taxLabel: text('tax_label').default('GST').notNull(),
     taxRateBps: integer('tax_rate_bps').default(500).notNull(),
     splitGst: boolean('split_gst').default(true).notNull(),
+    gstType: text('gst_type').default('INTRA').notNull(), // INTRA | INTER
+    serviceChargeEnabled: boolean('service_charge_enabled').default(false).notNull(),
+    serviceChargeRateBps: integer('service_charge_rate_bps').default(0).notNull(),
+    enableTableManagement: boolean('enable_table_management').default(false).notNull(),
     maxDiscountPercentBps: integer('max_discount_percent_bps').default(2500).notNull(),
     roundToNearestRupee: boolean('round_to_nearest_rupee').default(false).notNull(),
     receiptFooter: text('receipt_footer').default('Thank you for visiting!').notNull(),
@@ -124,6 +128,8 @@ export const categories = pgTable(
     name: text('name').notNull(),
     displayOrder: integer('display_order').default(0).notNull(),
     isActive: boolean('is_active').default(true).notNull(),
+    taxMode: text('tax_mode'),
+    taxRateBps: integer('tax_rate_bps'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -166,6 +172,8 @@ export const menuItems = pgTable(
     name: text('name').notNull(),
     pricePaise: integer('price_paise').notNull(),
     isAvailable: boolean('is_available').default(true).notNull(),
+    taxMode: text('tax_mode'),
+    taxRateBps: integer('tax_rate_bps'),
     description: text('description'),
     imageUrl: text('image_url'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -215,6 +223,11 @@ export const bills = pgTable(
     taxPaise: integer('tax_paise').default(0).notNull(),
     cgstPaise: integer('cgst_paise').default(0).notNull(),
     sgstPaise: integer('sgst_paise').default(0).notNull(),
+    igstPaise: integer('igst_paise').default(0).notNull(),
+    gstTypeSnapshot: text('gst_type_snapshot').default('INTRA').notNull(),
+    serviceChargeRateBpsSnapshot: integer('service_charge_rate_bps_snapshot').default(0).notNull(),
+    serviceChargePaise: integer('service_charge_paise').default(0).notNull(),
+    itemDiscountPaise: integer('item_discount_paise').default(0).notNull(),
     roundOffPaise: integer('round_off_paise').default(0).notNull(),
     totalPaise: integer('total_paise').notNull(),
     taxModeSnapshot: text('tax_mode_snapshot').notNull(),
@@ -222,7 +235,16 @@ export const bills = pgTable(
     taxRateBpsSnapshot: integer('tax_rate_bps_snapshot').notNull(),
     splitGstSnapshot: boolean('split_gst_snapshot').notNull(),
     currency: text('currency').default('INR').notNull(),
-    paymentMethod: text('payment_method').default('CASH').notNull(), // CASH | UPI | CARD
+    paymentMethod: text('payment_method').default('CASH').notNull(), // CASH | UPI | CARD | SPLIT
+    paymentSplits: jsonb('payment_splits')
+      .$type<Array<{ method: 'CASH' | 'UPI' | 'CARD'; amountPaise: number }>>()
+      .default([])
+      .notNull(),
+    cashTenderedPaise: integer('cash_tendered_paise'),
+    changeDuePaise: integer('change_due_paise').default(0).notNull(),
+    orderType: text('order_type').default('TAKEAWAY').notNull(), // DINE_IN | TAKEAWAY | DELIVERY
+    tableId: uuid('table_id'),
+    tableNameSnapshot: text('table_name_snapshot'),
     customerName: text('customer_name'),
     billNote: text('bill_note'),
     createdByUserId: uuid('created_by_user_id').notNull(),
@@ -286,6 +308,16 @@ export const billItems = pgTable(
     itemNameSnapshot: text('item_name_snapshot').notNull(),
     unitPricePaiseSnapshot: integer('unit_price_paise_snapshot').notNull(),
     quantity: integer('quantity').notNull(),
+    discountType: text('discount_type').default('NONE').notNull(),
+    discountValueBps: integer('discount_value_bps').default(0).notNull(),
+    discountPaise: integer('discount_paise').default(0).notNull(),
+    taxablePaise: integer('taxable_paise').default(0).notNull(),
+    taxModeSnapshot: text('tax_mode_snapshot').default('EXCLUSIVE').notNull(),
+    taxRateBpsSnapshot: integer('tax_rate_bps_snapshot').default(0).notNull(),
+    taxPaise: integer('tax_paise').default(0).notNull(),
+    cgstPaise: integer('cgst_paise').default(0).notNull(),
+    sgstPaise: integer('sgst_paise').default(0).notNull(),
+    igstPaise: integer('igst_paise').default(0).notNull(),
     taxTreatmentSnapshot: text('tax_treatment_snapshot').notNull(),
     lineTotalPaise: integer('line_total_paise').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -689,6 +721,34 @@ export const messageUsage = pgTable(
     uniqueIndex('message_usage_message_idx').on(table.messageId),
     index('message_usage_restaurant_period_idx').on(table.restaurantId, table.billingPeriod),
     pgPolicy('message_usage_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const restaurantTables = pgTable(
+  'restaurant_tables',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    section: text('section').default('Main Hall').notNull(),
+    capacity: integer('capacity').default(4).notNull(),
+    status: text('status').default('AVAILABLE').notNull(), // AVAILABLE | OCCUPIED
+    currentBillId: uuid('current_bill_id'),
+    displayOrder: integer('display_order').default(0).notNull(),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('restaurant_tables_restaurant_idx').on(table.restaurantId, table.displayOrder),
+    pgPolicy('restaurant_tables_tenant_all', {
       for: 'all',
       to: appRole,
       using: sql`${table.restaurantId} = ${currentTenantIdSql}`,

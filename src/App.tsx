@@ -19,9 +19,18 @@ const DashboardPage = lazy(() =>
 const BillingPage = lazy(() =>
   import('./pages/BillingPage').then((m) => ({ default: m.BillingPage }))
 );
+const TablesPage = lazy(() =>
+  import('./pages/TablesPage').then((m) => ({ default: m.TablesPage }))
+);
+const WaiterOrderPage = lazy(() =>
+  import('./pages/WaiterOrderPage').then((m) => ({ default: m.WaiterOrderPage }))
+);
 const MenuPage = lazy(() => import('./pages/MenuPage').then((m) => ({ default: m.MenuPage })));
 const HistoryPage = lazy(() =>
   import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
 const PrinterSettingsPage = lazy(() =>
   import('./pages/PrinterSettingsPage').then((m) => ({ default: m.PrinterSettingsPage }))
@@ -442,12 +451,41 @@ function AppRoutes() {
             }
           />
           <Route
+            path="/tables"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <TablesPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/tables/:tableId/order"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <WaiterOrderPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route path="/waiter" element={<Navigate to="/tables" replace />} />
+          <Route
             path="/history"
             element={
               <WorkspaceAuthGate>
                 <Layout>
                   <HistoryPage />
                 </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/reports"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>{isOwner ? <ReportsPage /> : <Navigate to="/billing" replace />}</Layout>
               </WorkspaceAuthGate>
             }
           />

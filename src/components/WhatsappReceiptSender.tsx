@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Check,
   Copy,
+  Download,
   ExternalLink,
   MessageCircle,
   RefreshCw,
@@ -11,7 +12,9 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import type { WhatsappMessageRecord, WhatsappMessageStatus } from '../lib/types';
+import { formatMoney } from '../lib/currency';
+import { downloadReceiptPdf } from '../lib/pdf-invoice';
+import type { ReceiptDocument, WhatsappMessageRecord, WhatsappMessageStatus } from '../lib/types';
 
 function WhatsappBadge({ status }: { status: WhatsappMessageStatus }) {
   const styles: Record<WhatsappMessageStatus, string> = {
@@ -32,6 +35,7 @@ function WhatsappBadge({ status }: { status: WhatsappMessageStatus }) {
 
 interface WhatsappReceiptSenderProps {
   billId: string;
+  receiptDoc?: ReceiptDocument;
   initialPhone?: string;
   initialConsent?: boolean;
   connected: boolean;
@@ -42,6 +46,7 @@ interface WhatsappReceiptSenderProps {
 
 export function WhatsappReceiptSender({
   billId,
+  receiptDoc,
   initialPhone = '',
   initialConsent = false,
   connected,
@@ -175,14 +180,66 @@ export function WhatsappReceiptSender({
       </div>
 
       {!connected ? (
-        <p className="mt-2 text-[11.5px] leading-relaxed text-[#6E6E73]">
-          WhatsApp Business is not connected. Finalized billing and thermal printing are unaffected.{' '}
-          {effectiveRole === 'OWNER' && (
-            <Link to="/whatsapp" className="font-semibold text-[#0071E3] hover:underline">
-              Connect in WhatsApp Receipts →
-            </Link>
-          )}
-        </p>
+        <div className="mt-3 space-y-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Customer mobile (e.g. 9876543210)"
+              className="h-9 flex-1 rounded-xl border border-black/[0.1] bg-white px-3 text-xs text-[#1D1D1F] placeholder:text-[#86868B] focus:border-[#0071E3] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const digits = phone.replace(/\D/g, '');
+                if (digits.length < 10) {
+                  showToast('Enter a valid 10-digit mobile number', 'error');
+                  return;
+                }
+                const normalized = digits.length === 10 ? `91${digits}` : digits;
+                const restName = receiptDoc?.restaurant.name || 'Restaurant';
+                const billNo = receiptDoc?.bill.billNumber || '';
+                const totalStr = receiptDoc
+                  ? formatMoney(
+                      receiptDoc.bill.totalPaise,
+                      receiptDoc.bill.currency || receiptDoc.restaurant.currency
+                    )
+                  : '';
+                const gstLine = receiptDoc?.restaurant.gstin
+                  ? `\nGSTIN: ${receiptDoc.restaurant.gstin}`
+                  : '';
+                const linkLine = receiptUrl ? `\nDigital Invoice: ${receiptUrl}` : '';
+                const text = encodeURIComponent(
+                  `Thank you for visiting *${restName}*!${gstLine}\nBill No: ${billNo}\nTotal Paid: ${totalStr}${linkLine}`
+                );
+                window.open(`https://wa.me/${normalized}?text=${text}`, '_blank', 'noopener,noreferrer');
+              }}
+              className="apple-btn-primary min-h-9 shrink-0 px-4 text-xs"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Share on WhatsApp
+            </button>
+            {receiptDoc && (
+              <button
+                type="button"
+                onClick={() => downloadReceiptPdf(receiptDoc)}
+                className="apple-btn-secondary min-h-9 shrink-0 px-3 text-xs"
+              >
+                <Download className="h-3.5 w-3.5" />
+                PDF
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#6E6E73]">
+            Direct WhatsApp share opens WhatsApp with the invoice summary without storing customer phone numbers.{' '}
+            {effectiveRole === 'OWNER' && (
+              <Link to="/whatsapp" className="font-semibold text-[#0071E3] hover:underline">
+                Connect Meta Cloud API →
+              </Link>
+            )}
+          </p>
+        </div>
       ) : (
         <form onSubmit={handleSend} className="mt-3 space-y-2.5">
           <div className="flex flex-col gap-2 sm:flex-row">

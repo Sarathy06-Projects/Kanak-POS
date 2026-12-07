@@ -12,8 +12,8 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../lib/api';
-import { formatMoney, paiseToInputString } from '../lib/currency';
-import type { Category, MenuItem } from '../lib/types';
+import { bpsToPercentString, formatMoney, paiseToInputString } from '../lib/currency';
+import type { Category, MenuItem, TaxMode } from '../lib/types';
 import { Modal } from '../components/Modal';
 import { AppleSegmented, AppleSwitch } from '../components/AppleControls';
 
@@ -117,6 +117,8 @@ export function MenuPage() {
   const [editingCat, setEditingCat] = useState<Category | null>(null);
   const [catName, setCatName] = useState('');
   const [catActive, setCatActive] = useState(true);
+  const [catTaxMode, setCatTaxMode] = useState<TaxMode | 'INHERIT'>('INHERIT');
+  const [catTaxRate, setCatTaxRate] = useState('');
   const [savingCat, setSavingCat] = useState(false);
 
   // Item modal state
@@ -126,6 +128,8 @@ export function MenuPage() {
   const [itemName, setItemName] = useState('');
   const [itemPrice, setItemPrice] = useState('');
   const [itemAvailable, setItemAvailable] = useState(true);
+  const [itemTaxMode, setItemTaxMode] = useState<TaxMode | 'INHERIT'>('INHERIT');
+  const [itemTaxRate, setItemTaxRate] = useState('');
   const [itemDescription, setItemDescription] = useState('');
   const [itemImageUrl, setItemImageUrl] = useState('');
   const [savingItem, setSavingItem] = useState(false);
@@ -188,6 +192,8 @@ export function MenuPage() {
     setEditingCat(null);
     setCatName('');
     setCatActive(true);
+    setCatTaxMode('INHERIT');
+    setCatTaxRate('');
     setCatModalOpen(true);
   };
 
@@ -195,6 +201,12 @@ export function MenuPage() {
     setEditingCat(cat);
     setCatName(cat.name);
     setCatActive(cat.isActive);
+    setCatTaxMode(cat.taxMode ?? 'INHERIT');
+    setCatTaxRate(
+      cat.taxRateBps !== null && cat.taxRateBps !== undefined
+        ? bpsToPercentString(cat.taxRateBps)
+        : ''
+    );
     setCatModalOpen(true);
   };
 
@@ -202,11 +214,17 @@ export function MenuPage() {
     e.preventDefault();
     setSavingCat(true);
     try {
+      const catPayload = {
+        name: catName,
+        isActive: catActive,
+        taxMode: catTaxMode === 'INHERIT' ? null : catTaxMode,
+        taxRateBps: catTaxMode === 'INHERIT' || catTaxMode === 'NONE' ? null : catTaxRate.trim() || null,
+      };
       if (editingCat) {
-        await api.updateCategory(editingCat.id, { name: catName, isActive: catActive });
+        await api.updateCategory(editingCat.id, catPayload);
         showToast('Category updated', 'success');
       } else {
-        await api.createCategory({ name: catName, isActive: catActive });
+        await api.createCategory(catPayload);
         showToast('Category added', 'success');
       }
       setCatModalOpen(false);
@@ -256,6 +274,8 @@ export function MenuPage() {
     setItemName('');
     setItemPrice('');
     setItemAvailable(true);
+    setItemTaxMode('INHERIT');
+    setItemTaxRate('');
     setItemDescription('');
     setItemImageUrl('');
     setItemModalOpen(true);
@@ -267,6 +287,12 @@ export function MenuPage() {
     setItemName(item.name);
     setItemPrice(paiseToInputString(item.pricePaise));
     setItemAvailable(item.isAvailable);
+    setItemTaxMode(item.taxMode ?? 'INHERIT');
+    setItemTaxRate(
+      item.taxRateBps !== null && item.taxRateBps !== undefined
+        ? bpsToPercentString(item.taxRateBps)
+        : ''
+    );
     setItemDescription(item.description || '');
     setItemImageUrl(item.imageUrl || '');
     setItemModalOpen(true);
@@ -281,6 +307,9 @@ export function MenuPage() {
         name: itemName,
         price: itemPrice,
         isAvailable: itemAvailable,
+        taxMode: itemTaxMode === 'INHERIT' ? null : itemTaxMode,
+        taxRateBps:
+          itemTaxMode === 'INHERIT' || itemTaxMode === 'NONE' ? null : itemTaxRate.trim() || null,
         description: itemDescription,
         imageUrl: itemImageUrl,
       };
@@ -624,6 +653,38 @@ export function MenuPage() {
             />
           </div>
 
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                Category GST Override
+              </label>
+              <select
+                value={catTaxMode}
+                onChange={(e) => setCatTaxMode(e.target.value as TaxMode | 'INHERIT')}
+                className="apple-input"
+              >
+                <option value="INHERIT">Inherit Restaurant Default</option>
+                <option value="EXCLUSIVE">Exclusive (+GST)</option>
+                <option value="INCLUSIVE">Inclusive (Incl. GST)</option>
+                <option value="NONE">No Tax (0%)</option>
+              </select>
+            </div>
+            {catTaxMode !== 'INHERIT' && catTaxMode !== 'NONE' && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                  GST Rate (%)
+                </label>
+                <input
+                  type="text"
+                  value={catTaxRate}
+                  onChange={(e) => setCatTaxRate(e.target.value)}
+                  placeholder="e.g. 5, 12, 18"
+                  className="apple-input font-mono-receipt"
+                />
+              </div>
+            )}
+          </div>
+
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -705,6 +766,38 @@ export function MenuPage() {
               placeholder="Short note for counter staff"
               className="apple-input"
             />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                Item GST Override
+              </label>
+              <select
+                value={itemTaxMode}
+                onChange={(e) => setItemTaxMode(e.target.value as TaxMode | 'INHERIT')}
+                className="apple-input"
+              >
+                <option value="INHERIT">Inherit Category / Restaurant</option>
+                <option value="EXCLUSIVE">Exclusive (+GST)</option>
+                <option value="INCLUSIVE">Inclusive (Incl. GST)</option>
+                <option value="NONE">No Tax (0%)</option>
+              </select>
+            </div>
+            {itemTaxMode !== 'INHERIT' && itemTaxMode !== 'NONE' && (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#3A3A3C]">
+                  GST Rate (%)
+                </label>
+                <input
+                  type="text"
+                  value={itemTaxRate}
+                  onChange={(e) => setItemTaxRate(e.target.value)}
+                  placeholder="e.g. 5, 12, 18"
+                  className="apple-input font-mono-receipt"
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-between rounded-xl border border-black/[0.07] bg-[#F5F5F7]/70 px-4 py-3">

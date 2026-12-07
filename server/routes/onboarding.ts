@@ -146,9 +146,13 @@ onboardingRoutes.post('/restaurants', async (c) => {
 
   const input = parsed.data;
   let taxRateBps: number;
+  let serviceChargeRateBps: number;
   let maxDiscountPercentBps: number;
   try {
     taxRateBps = input.taxMode === 'NONE' ? 0 : parseValidatedPercentBps(input.taxRatePercent, 10000);
+    serviceChargeRateBps = input.serviceChargeEnabled
+      ? parseValidatedPercentBps(input.serviceChargeRatePercent, 5000)
+      : 0;
     maxDiscountPercentBps = parseValidatedPercentBps(input.maxDiscountPercent, 10000);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Invalid tax or discount percentage' }, 400);
@@ -173,6 +177,10 @@ onboardingRoutes.post('/restaurants', async (c) => {
         taxLabel: input.taxLabel,
         taxRateBps,
         splitGst: input.splitGst,
+        gstType: input.gstType,
+        serviceChargeEnabled: input.serviceChargeEnabled,
+        serviceChargeRateBps,
+        enableTableManagement: input.enableTableManagement,
         maxDiscountPercentBps,
         roundToNearestRupee: input.roundToNearestRupee,
         receiptFooter: input.receiptFooter,
@@ -331,9 +339,13 @@ onboardingRoutes.put('/restaurant/profile', requireOwner, async (c) => {
 
   const input = parsed.data;
   let taxRateBps: number;
+  let serviceChargeRateBps: number;
   let maxDiscountPercentBps: number;
   try {
     taxRateBps = input.taxMode === 'NONE' ? 0 : parseValidatedPercentBps(input.taxRatePercent, 10000);
+    serviceChargeRateBps = input.serviceChargeEnabled
+      ? parseValidatedPercentBps(input.serviceChargeRatePercent, 5000)
+      : 0;
     maxDiscountPercentBps = parseValidatedPercentBps(input.maxDiscountPercent, 10000);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Invalid percentage' }, 400);
@@ -358,6 +370,10 @@ onboardingRoutes.put('/restaurant/profile', requireOwner, async (c) => {
         taxLabel: input.taxLabel,
         taxRateBps,
         splitGst: input.splitGst,
+        gstType: input.gstType,
+        serviceChargeEnabled: input.serviceChargeEnabled,
+        serviceChargeRateBps,
+        enableTableManagement: input.enableTableManagement,
         maxDiscountPercentBps,
         roundToNearestRupee: input.roundToNearestRupee,
         receiptFooter: input.receiptFooter,

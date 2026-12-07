@@ -26,6 +26,7 @@
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "jose": "^6.2.19",
+    "jspdf": "^4.2.1",
     "lucide-react": "^1.86.0",
     "razorpay": "^2.9.8",
     "react": "^19.3.1",

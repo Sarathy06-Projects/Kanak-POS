@@ -17,6 +17,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   CreditCard,
+  BarChart3,
+  Armchair,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { KanakLogo } from './KanakLogo';
@@ -74,15 +76,19 @@ export function Layout({ children }: { children: ReactNode }) {
   const navItems = [
     { to: '/dashboard', label: 'Dashboard', icon: LayoutGrid, show: true },
     { to: '/billing', label: 'Billing Counter', icon: Receipt, show: true },
+    { to: '/tables', label: 'Tables', icon: Armchair, show: true },
     { to: '/history', label: 'Bill History', icon: Clock3, show: true },
+    { to: '/reports', label: 'Reports', icon: BarChart3, show: isOwner },
     { to: '/menu', label: 'Menu Management', icon: UtensilsCrossed, show: isOwner },
     // { to: '/whatsapp', label: 'WhatsApp Receipts', icon: MessageCircle, show: isOwner }
-    { to: '/printer', label: 'Printer & Receipt', icon: Printer, show: isOwner },
     { to: '/settings', label: 'Restaurant Profile', icon: SlidersHorizontal, show: isOwner },
+    { to: '/printer', label: 'Printer', icon: Printer, show: true },
     { to: '/pricing', label: 'Plans & Pricing', icon: CreditCard, show: isOwner },
   ].filter((item) => item.show);
 
-  const activeNav = navItems.find((n) => n.to === location.pathname);
+  const activeNav = navItems.find(
+    (n) => location.pathname === n.to || location.pathname.startsWith(`${n.to}/`)
+  );
 
   const renderNavContent = (isCollapsedRail: boolean) => (
     <div className="flex h-full flex-col">
@@ -135,7 +141,8 @@ export function Layout({ children }: { children: ReactNode }) {
         <nav className="space-y-1">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = location.pathname === item.to;
+            const active =
+              location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
             return (
               <Link
                 key={item.to}

@@ -109,6 +109,18 @@ export function ReceiptTemplate({
           <span className="shrink-0">Date:</span>
           <span className="min-w-0 text-right [overflow-wrap:anywhere]">{formattedTime}</span>
         </div>
+        {bill.orderType && (
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Order:</span>
+            <span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">
+              {bill.orderType === 'DINE_IN'
+                ? `Dine-In${bill.tableNameSnapshot ? ` (${bill.tableNameSnapshot})` : ''}`
+                : bill.orderType === 'DELIVERY'
+                  ? 'Delivery'
+                  : 'Takeaway'}
+            </span>
+          </div>
+        )}
         {bill.customerName && (
           <div className="flex justify-between gap-2">
             <span className="shrink-0">Customer:</span>
@@ -135,23 +147,38 @@ export function ReceiptTemplate({
       <div className="my-1 border-t border-black" />
 
       <div className="space-y-1.5">
-        {items.map((item) => (
-          <div key={item.id} className="text-[11px]">
-            <div className="font-medium leading-tight [overflow-wrap:anywhere]">
-              {item.itemNameSnapshot}
+        {items.map((item) => {
+          const itemRateBps = item.taxRateBpsSnapshot ?? bill.taxRateBpsSnapshot;
+          const itemTaxMode = item.taxModeSnapshot ?? bill.taxModeSnapshot;
+          const itemDisc = item.discountPaise ?? 0;
+          return (
+            <div key={item.id} className="text-[11px]">
+              <div className="font-medium leading-tight [overflow-wrap:anywhere]">
+                {item.itemNameSnapshot}
+              </div>
+              <div className="flex justify-between gap-1 tabular-nums text-neutral-800">
+                <span className="min-w-0 flex-1 text-[10px] text-neutral-600">
+                  {itemTaxMode !== 'NONE' && itemRateBps > 0
+                    ? `GST ${bpsToPercentString(itemRateBps)}%`
+                    : '0% GST'}
+                </span>
+                <span className="w-7 shrink-0 text-right">{item.quantity}</span>
+                <span className="w-12 shrink-0 text-right sm:w-14">
+                  {(item.unitPricePaiseSnapshot / 100).toFixed(2)}
+                </span>
+                <span className="w-13 shrink-0 text-right font-semibold text-black sm:w-15">
+                  {(item.lineTotalPaise / 100).toFixed(2)}
+                </span>
+              </div>
+              {itemDisc > 0 && (
+                <div className="flex justify-between text-[10px] text-neutral-600">
+                  <span>Item Discount</span>
+                  <span>-{formatMoney(itemDisc, currency)}</span>
+                </div>
+              )}
             </div>
-            <div className="flex justify-between gap-1 tabular-nums text-neutral-800">
-              <span className="min-w-0 flex-1" />
-              <span className="w-7 shrink-0 text-right">{item.quantity}</span>
-              <span className="w-12 shrink-0 text-right sm:w-14">
-                {(item.unitPricePaiseSnapshot / 100).toFixed(2)}
-              </span>
-              <span className="w-13 shrink-0 text-right font-semibold text-black sm:w-15">
-                {(item.lineTotalPaise / 100).toFixed(2)}
-              </span>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="my-2 border-t border-dashed border-black" />
@@ -163,10 +190,17 @@ export function ReceiptTemplate({
           <span className="shrink-0">{formatMoney(bill.subtotalPaise, currency)}</span>
         </div>
 
+        {(bill.itemDiscountPaise ?? 0) > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="min-w-0">Item Discounts</span>
+            <span className="shrink-0">-{formatMoney(bill.itemDiscountPaise ?? 0, currency)}</span>
+          </div>
+        )}
+
         {bill.discountPaise > 0 && (
           <div className="flex justify-between gap-2">
             <span className="min-w-0">
-              Discount
+              Bill Discount
               {bill.discountType === 'PERCENT'
                 ? ` (${bpsToPercentString(bill.discountValueBps)}%)`
                 : ''}
@@ -175,7 +209,19 @@ export function ReceiptTemplate({
           </div>
         )}
 
-        {bill.taxRateBpsSnapshot > 0 && bill.taxModeSnapshot !== 'NONE' && (
+        {(bill.serviceChargePaise ?? 0) > 0 && (
+          <div className="flex justify-between gap-2">
+            <span className="min-w-0">
+              Service Charge
+              {(bill.serviceChargeRateBpsSnapshot ?? 0) > 0
+                ? ` (${bpsToPercentString(bill.serviceChargeRateBpsSnapshot ?? 0)}%)`
+                : ''}
+            </span>
+            <span className="shrink-0">{formatMoney(bill.serviceChargePaise ?? 0, currency)}</span>
+          </div>
+        )}
+
+        {bill.taxPaise > 0 && (
           <>
             <div className="flex justify-between gap-2 text-[10px] text-neutral-700">
               <span className="min-w-0">
@@ -184,30 +230,25 @@ export function ReceiptTemplate({
               <span className="shrink-0">{formatMoney(bill.taxablePaise, currency)}</span>
             </div>
 
-            {bill.splitGstSnapshot ? (
+            {(bill.igstPaise ?? 0) > 0 ? (
+              <div className="flex justify-between gap-2">
+                <span className="min-w-0">IGST</span>
+                <span className="shrink-0">{formatMoney(bill.igstPaise ?? 0, currency)}</span>
+              </div>
+            ) : bill.splitGstSnapshot ? (
               <>
                 <div className="flex justify-between gap-2">
-                  <span className="min-w-0">
-                    CGST ({bpsToPercentString(Math.floor(bill.taxRateBpsSnapshot / 2))}%)
-                  </span>
+                  <span className="min-w-0">CGST</span>
                   <span className="shrink-0">{formatMoney(bill.cgstPaise, currency)}</span>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <span className="min-w-0">
-                    SGST (
-                    {bpsToPercentString(
-                      bill.taxRateBpsSnapshot - Math.floor(bill.taxRateBpsSnapshot / 2)
-                    )}
-                    %)
-                  </span>
+                  <span className="min-w-0">SGST</span>
                   <span className="shrink-0">{formatMoney(bill.sgstPaise, currency)}</span>
                 </div>
               </>
             ) : (
               <div className="flex justify-between gap-2">
-                <span className="min-w-0">
-                  {bill.taxLabelSnapshot} ({bpsToPercentString(bill.taxRateBpsSnapshot)}%)
-                </span>
+                <span className="min-w-0">{bill.taxLabelSnapshot}</span>
                 <span className="shrink-0">{formatMoney(bill.taxPaise, currency)}</span>
               </div>
             )}
@@ -232,10 +273,61 @@ export function ReceiptTemplate({
         <span className="shrink-0">{formatMoney(bill.totalPaise, currency)}</span>
       </div>
 
-      <div className="mt-1 flex justify-between gap-2 text-[11px]">
-        <span className="shrink-0">Payment Mode:</span>
-        <span className="min-w-0 text-right font-semibold">{bill.paymentMethod}</span>
+      <div className="mt-1 space-y-0.5 text-[11px]">
+        <div className="flex justify-between gap-2">
+          <span className="shrink-0">Payment Mode:</span>
+          <span className="min-w-0 text-right font-semibold">{bill.paymentMethod}</span>
+        </div>
+        {bill.paymentMethod === 'SPLIT' && bill.paymentSplits && bill.paymentSplits.length > 0 && (
+          <div className="text-[10px] text-neutral-700">
+            {bill.paymentSplits.map((s, idx) => (
+              <div key={idx} className="flex justify-between">
+                <span>• {s.method}</span>
+                <span>{formatMoney(s.amountPaise, currency)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {bill.cashTenderedPaise !== null && bill.cashTenderedPaise !== undefined && bill.cashTenderedPaise > 0 && (
+          <div className="flex justify-between text-[10px] text-neutral-700">
+            <span>Cash Tendered: {formatMoney(bill.cashTenderedPaise, currency)}</span>
+            <span>Change: {formatMoney(bill.changeDuePaise ?? 0, currency)}</span>
+          </div>
+        )}
       </div>
+
+      {bill.taxPaise > 0 && items.some((it) => (it.taxPaise ?? 0) > 0) && (
+        <div className="mt-2 border-t border-dashed border-black pt-1.5 text-[9.5px] tabular-nums">
+          <div className="mb-0.5 font-bold uppercase">GST Summary</div>
+          <div className="flex justify-between font-semibold text-neutral-700">
+            <span className="w-10">Slab</span>
+            <span className="flex-1 text-right">Taxable</span>
+            <span className="flex-1 text-right">
+              {(bill.igstPaise ?? 0) > 0 ? 'IGST' : 'C+S GST'}
+            </span>
+          </div>
+          {Array.from(
+            items
+              .reduce((map, it) => {
+                const rate = it.taxRateBpsSnapshot ?? bill.taxRateBpsSnapshot;
+                const tax = it.taxPaise ?? 0;
+                if (tax <= 0 && rate <= 0) return map;
+                const cur = map.get(rate) || { taxable: 0, tax: 0 };
+                cur.taxable += it.taxablePaise ?? it.lineTotalPaise;
+                cur.tax += tax;
+                map.set(rate, cur);
+                return map;
+              }, new Map<number, { taxable: number; tax: number }>())
+              .entries()
+          ).map(([rate, vals]) => (
+            <div key={rate} className="flex justify-between text-neutral-800">
+              <span className="w-10">{bpsToPercentString(rate)}%</span>
+              <span className="flex-1 text-right">{(vals.taxable / 100).toFixed(2)}</span>
+              <span className="flex-1 text-right">{(vals.tax / 100).toFixed(2)}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {bill.billNote && (
         <div className="mt-1 whitespace-pre-wrap text-[10px] text-neutral-800 [overflow-wrap:anywhere]">

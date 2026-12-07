@@ -121,4 +121,49 @@ describe('billing-math decimal-safe currency engine', () => {
     expect(growthYearly.totalPayablePaise).toBe(599000);
     expect(growthYearly.yearlySavingsPaise).toBe(119800);
   });
+
+  it('computes IGST for inter-state supplies', () => {
+    const res = computeBillTotals(
+      [{ menuItemId: '1', name: 'Thali', unitPricePaise: 10000, quantity: 2 }],
+      { type: 'NONE' },
+      { ...exclusiveGst5, gstType: 'INTER' }
+    );
+    expect(res.gstType).toBe('INTER');
+    expect(res.igstPaise).toBe(1000);
+    expect(res.cgstPaise).toBe(0);
+    expect(res.sgstPaise).toBe(0);
+    expect(res.grandTotalPaise).toBe(21000);
+  });
+
+  it('computes item-level tax overrides, item discounts, bill discounts, and service charge without double-discounting', () => {
+    const res = computeBillTotals(
+      [
+        {
+          menuItemId: '1',
+          name: 'Water Bottle',
+          unitPricePaise: 2000,
+          quantity: 1,
+          taxModeOverride: 'NONE',
+          taxRateBpsOverride: 0,
+        },
+        {
+          menuItemId: '2',
+          name: 'Paneer Tikka',
+          unitPricePaise: 20000,
+          quantity: 1,
+          discount: { type: 'PERCENT', valueBps: 1000 }, // 10% = 2000 paise -> net 18000
+          taxModeOverride: 'EXCLUSIVE',
+          taxRateBpsOverride: 500, // 5% on 18000 = 900 paise
+        },
+      ],
+      { type: 'NONE' },
+      { ...exclusiveGst5, serviceChargeRateBps: 500 } // 5% on net (2000 + 18000 = 20000) = 1000
+    );
+    expect(res.subtotalPaise).toBe(22000);
+    expect(res.itemDiscountPaise).toBe(2000);
+    expect(res.taxablePaise).toBe(20000);
+    expect(res.taxPaise).toBe(900);
+    expect(res.serviceChargePaise).toBe(1000);
+    expect(res.grandTotalPaise).toBe(21900);
+  });
 });

@@ -49,7 +49,10 @@ interface AuthContextValue {
 const PROTECTED_PREFIXES = [
   '/dashboard',
   '/billing',
+  '/tables',
+  '/waiter',
   '/history',
+  '/reports',
   '/menu',
   '/whatsapp',
   '/printer',

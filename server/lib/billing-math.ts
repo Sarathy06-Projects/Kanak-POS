@@ -5,6 +5,7 @@
  */
 
 export type TaxMode = 'NONE' | 'EXCLUSIVE' | 'INCLUSIVE';
+export type GstType = 'INTRA' | 'INTER';
 
 export type DiscountInput =
   | { type: 'NONE' }
@@ -15,7 +16,9 @@ export interface TaxConfig {
   taxMode: TaxMode;
   taxLabel: string;
   taxRateBps: number; // e.g. 500 = 5.00%, 1800 = 18.00%
-  splitGst: boolean; // Splits tax into CGST + SGST halves
+  splitGst: boolean; // Splits INTRA tax into CGST + SGST halves
+  gstType?: GstType; // INTRA (CGST+SGST) | INTER (IGST)
+  serviceChargeRateBps?: number; // e.g. 500 = 5.00%
   maxDiscountPercentBps: number; // e.g. 10000 = 100%, 2000 = 20%
   roundToNearestRupee: boolean;
 }
@@ -25,6 +28,9 @@ export interface BillLineInput {
   name: string;
   unitPricePaise: number;
   quantity: number;
+  discount?: DiscountInput;
+  taxModeOverride?: TaxMode | null;
+  taxRateBpsOverride?: number | null;
   taxModeSnapshot?: TaxMode;
 }
 
@@ -33,6 +39,16 @@ export interface ComputedBillLine {
   itemNameSnapshot: string;
   unitPricePaise: number;
   quantity: number;
+  discountType: 'NONE' | 'PERCENT' | 'FLAT';
+  discountValueBps: number;
+  discountPaise: number;
+  taxablePaise: number;
+  taxModeSnapshot: TaxMode;
+  taxRateBpsSnapshot: number;
+  taxPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  igstPaise: number;
   lineTotalPaise: number;
   taxTreatmentSnapshot: string;
 }
@@ -40,13 +56,18 @@ export interface ComputedBillLine {
 export interface ComputedBillTotals {
   lines: ComputedBillLine[];
   subtotalPaise: number;
+  itemDiscountPaise: number;
   discountType: 'NONE' | 'PERCENT' | 'FLAT';
   discountValueBps: number;
   discountPaise: number;
+  serviceChargeRateBps: number;
+  serviceChargePaise: number;
   taxablePaise: number;
   taxPaise: number;
   cgstPaise: number;
   sgstPaise: number;
+  igstPaise: number;
+  gstType: GstType;
   roundOffPaise: number;
   grandTotalPaise: number;
 }
@@ -101,6 +122,40 @@ export function formatPaiseToDecimal(paise: number): string {
   return `${sign}${rupees}.${cents}`;
 }
 
+function computeDiscountPaise(basePaise: number, discount?: DiscountInput): {
+  type: 'NONE' | 'PERCENT' | 'FLAT';
+  valueBps: number;
+  amountPaise: number;
+} {
+  if (!discount || discount.type === 'NONE') {
+    return { type: 'NONE', valueBps: 0, amountPaise: 0 };
+  }
+  if (discount.type === 'PERCENT') {
+    if (!Number.isInteger(discount.valueBps) || discount.valueBps < 0 || discount.valueBps > 10000) {
+      throw new Error('Discount percentage must be between 0% and 100%');
+    }
+    if (discount.valueBps === 0) {
+      return { type: 'NONE', valueBps: 0, amountPaise: 0 };
+    }
+    return {
+      type: 'PERCENT',
+      valueBps: discount.valueBps,
+      amountPaise: divRoundHalfUp(BigInt(basePaise) * BigInt(discount.valueBps), 10_000n),
+    };
+  }
+  if (!Number.isInteger(discount.amountPaise) || discount.amountPaise < 0) {
+    throw new Error('Flat discount cannot be negative');
+  }
+  if (discount.amountPaise === 0) {
+    return { type: 'NONE', valueBps: 0, amountPaise: 0 };
+  }
+  return {
+    type: 'FLAT',
+    valueBps: 0,
+    amountPaise: discount.amountPaise,
+  };
+}
+
 export function computeBillTotals(
   items: BillLineInput[],
   discount: DiscountInput,
@@ -110,90 +165,167 @@ export function computeBillTotals(
     throw new Error('Bill must contain at least one item');
   }
 
+  const gstType: GstType = config.gstType === 'INTER' ? 'INTER' : 'INTRA';
+  const serviceChargeRateBps = Math.max(0, Math.trunc(config.serviceChargeRateBps ?? 0));
+
   let subtotalBig = 0n;
-  const lines: ComputedBillLine[] = items.map((item) => {
+  let itemDiscountTotal = 0;
+
+  const prepared = items.map((item) => {
     if (!Number.isInteger(item.unitPricePaise) || item.unitPricePaise <= 0) {
       throw new Error(`Invalid unit price for ${item.name}`);
     }
     if (!Number.isInteger(item.quantity) || item.quantity <= 0 || item.quantity > 9999) {
       throw new Error(`Invalid quantity for ${item.name}`);
     }
-    const lineTotal = BigInt(item.unitPricePaise) * BigInt(item.quantity);
-    subtotalBig += lineTotal;
-    const taxLabel =
-      config.taxMode === 'NONE' || config.taxRateBps === 0
-        ? 'NO_TAX'
-        : `${config.taxLabel} ${(config.taxRateBps / 100).toFixed(2)}% (${config.taxMode})`;
+    const grossLine = Number(BigInt(item.unitPricePaise) * BigInt(item.quantity));
+    subtotalBig += BigInt(grossLine);
+
+    const itemDisc = computeDiscountPaise(grossLine, item.discount);
+    if (itemDisc.amountPaise > grossLine) {
+      throw new Error(`Item discount cannot exceed line total for ${item.name}`);
+    }
+    itemDiscountTotal += itemDisc.amountPaise;
+
+    const effectiveTaxMode: TaxMode = item.taxModeOverride ?? item.taxModeSnapshot ?? config.taxMode;
+    const effectiveTaxRateBps: number =
+      effectiveTaxMode === 'NONE'
+        ? 0
+        : item.taxRateBpsOverride !== undefined && item.taxRateBpsOverride !== null
+          ? item.taxRateBpsOverride
+          : config.taxRateBps;
+
     return {
-      menuItemId: item.menuItemId,
-      itemNameSnapshot: item.name,
-      unitPricePaise: item.unitPricePaise,
-      quantity: item.quantity,
-      lineTotalPaise: Number(lineTotal),
-      taxTreatmentSnapshot: taxLabel,
+      item,
+      grossLine,
+      itemDisc,
+      netAfterItemDisc: grossLine - itemDisc.amountPaise,
+      effectiveTaxMode,
+      effectiveTaxRateBps,
     };
   });
 
   const subtotalPaise = Number(subtotalBig);
+  const netAfterItemDiscounts = subtotalPaise - itemDiscountTotal;
 
-  // Compute discount
-  let discountPaise = 0;
-  let discountType: 'NONE' | 'PERCENT' | 'FLAT' = 'NONE';
-  let discountValueBps = 0;
-
-  if (discount.type === 'PERCENT') {
-    if (!Number.isInteger(discount.valueBps) || discount.valueBps < 0 || discount.valueBps > 10000) {
-      throw new Error('Discount percentage must be between 0% and 100%');
-    }
-    discountType = discount.valueBps === 0 ? 'NONE' : 'PERCENT';
-    discountValueBps = discount.valueBps;
-    discountPaise = divRoundHalfUp(subtotalBig * BigInt(discount.valueBps), 10_000n);
-  } else if (discount.type === 'FLAT') {
-    if (!Number.isInteger(discount.amountPaise) || discount.amountPaise < 0) {
-      throw new Error('Flat discount cannot be negative');
-    }
-    discountType = discount.amountPaise === 0 ? 'NONE' : 'FLAT';
-    discountPaise = discount.amountPaise;
-  }
-
-  if (discountPaise > subtotalPaise) {
+  // Compute bill-level discount on the remaining net amount (never double-discounting)
+  const billDisc = computeDiscountPaise(netAfterItemDiscounts, discount);
+  if (billDisc.amountPaise > netAfterItemDiscounts) {
     throw new Error('Discount cannot exceed subtotal');
   }
 
-  // Enforce configured discount limit strictly in integer space
+  const totalDiscountPaise = itemDiscountTotal + billDisc.amountPaise;
+
+  // Enforce configured discount limit strictly in integer space across item + bill discounts
   const maxAllowedDiscountBig = (subtotalBig * BigInt(config.maxDiscountPercentBps)) / 10_000n;
-  if (BigInt(discountPaise) > maxAllowedDiscountBig) {
+  if (BigInt(totalDiscountPaise) > maxAllowedDiscountBig) {
     const maxPct = (config.maxDiscountPercentBps / 100).toFixed(
       config.maxDiscountPercentBps % 100 === 0 ? 0 : 2
     );
     throw new Error(`Discount exceeds configured limit of ${maxPct}%`);
   }
 
-  const netAfterDiscountPaise = subtotalPaise - discountPaise;
-  let taxablePaise = netAfterDiscountPaise;
-  let taxPaise = 0;
-  let preRoundTotalPaise = netAfterDiscountPaise;
+  // Proportionally allocate bill-level discount across lines so item-wise GST sums exactly
+  const allocatedBillDiscounts = new Array<number>(prepared.length).fill(0);
+  if (billDisc.amountPaise > 0 && netAfterItemDiscounts > 0) {
+    let allocatedSum = 0;
+    for (let i = 0; i < prepared.length; i++) {
+      if (i === prepared.length - 1) {
+        allocatedBillDiscounts[i] = billDisc.amountPaise - allocatedSum;
+      } else {
+        const share = divRoundHalfUp(
+          BigInt(billDisc.amountPaise) * BigInt(prepared[i].netAfterItemDisc),
+          BigInt(netAfterItemDiscounts)
+        );
+        allocatedBillDiscounts[i] = share;
+        allocatedSum += share;
+      }
+    }
+  }
 
-  if (config.taxMode === 'EXCLUSIVE' && config.taxRateBps > 0) {
-    taxablePaise = netAfterDiscountPaise;
-    taxPaise = divRoundHalfUp(BigInt(taxablePaise) * BigInt(config.taxRateBps), 10_000n);
-    preRoundTotalPaise = taxablePaise + taxPaise;
-  } else if (config.taxMode === 'INCLUSIVE' && config.taxRateBps > 0) {
-    // Prices already include tax: back-calculate taxable value so taxable + tax === netAfterDiscount
-    preRoundTotalPaise = netAfterDiscountPaise;
-    taxablePaise = divRoundHalfUp(
-      BigInt(preRoundTotalPaise) * 10_000n,
-      10_000n + BigInt(config.taxRateBps)
+  let totalTaxablePaise = 0;
+  let totalTaxPaise = 0;
+  let totalCgstPaise = 0;
+  let totalSgstPaise = 0;
+  let totalIgstPaise = 0;
+  let totalLinePayableBeforeService = 0;
+
+  const lines: ComputedBillLine[] = prepared.map((entry, idx) => {
+    const itemNetAfterAllDiscounts = Math.max(
+      0,
+      entry.netAfterItemDisc - allocatedBillDiscounts[idx]
     );
-    taxPaise = preRoundTotalPaise - taxablePaise;
-  }
+    const mode = entry.effectiveTaxMode;
+    const rateBps = entry.effectiveTaxRateBps;
 
-  let cgstPaise = 0;
-  let sgstPaise = 0;
-  if (taxPaise > 0 && config.splitGst) {
-    cgstPaise = Math.floor(taxPaise / 2);
-    sgstPaise = taxPaise - cgstPaise;
-  }
+    let itemTaxable = itemNetAfterAllDiscounts;
+    let itemTax = 0;
+    let itemGrossWithTax = itemNetAfterAllDiscounts;
+
+    if (mode === 'EXCLUSIVE' && rateBps > 0) {
+      itemTaxable = itemNetAfterAllDiscounts;
+      itemTax = divRoundHalfUp(BigInt(itemTaxable) * BigInt(rateBps), 10_000n);
+      itemGrossWithTax = itemTaxable + itemTax;
+    } else if (mode === 'INCLUSIVE' && rateBps > 0) {
+      itemGrossWithTax = itemNetAfterAllDiscounts;
+      itemTaxable = divRoundHalfUp(
+        BigInt(itemGrossWithTax) * 10_000n,
+        10_000n + BigInt(rateBps)
+      );
+      itemTax = itemGrossWithTax - itemTaxable;
+    }
+
+    let itemCgst = 0;
+    let itemSgst = 0;
+    let itemIgst = 0;
+    if (itemTax > 0) {
+      if (gstType === 'INTER') {
+        itemIgst = itemTax;
+      } else if (config.splitGst) {
+        itemCgst = Math.floor(itemTax / 2);
+        itemSgst = itemTax - itemCgst;
+      }
+    }
+
+    totalTaxablePaise += itemTaxable;
+    totalTaxPaise += itemTax;
+    totalCgstPaise += itemCgst;
+    totalSgstPaise += itemSgst;
+    totalIgstPaise += itemIgst;
+    totalLinePayableBeforeService += itemGrossWithTax;
+
+    const taxLabel =
+      mode === 'NONE' || rateBps === 0
+        ? 'NO_TAX'
+        : `${gstType === 'INTER' ? 'IGST' : config.taxLabel} ${(rateBps / 100).toFixed(2)}% (${mode})`;
+
+    return {
+      menuItemId: entry.item.menuItemId,
+      itemNameSnapshot: entry.item.name,
+      unitPricePaise: entry.item.unitPricePaise,
+      quantity: entry.item.quantity,
+      discountType: entry.itemDisc.type,
+      discountValueBps: entry.itemDisc.valueBps,
+      discountPaise: entry.itemDisc.amountPaise,
+      taxablePaise: itemTaxable,
+      taxModeSnapshot: mode,
+      taxRateBpsSnapshot: rateBps,
+      taxPaise: itemTax,
+      cgstPaise: itemCgst,
+      sgstPaise: itemSgst,
+      igstPaise: itemIgst,
+      lineTotalPaise: entry.grossLine,
+      taxTreatmentSnapshot: taxLabel,
+    };
+  });
+
+  const netAfterAllDiscounts = netAfterItemDiscounts - billDisc.amountPaise;
+  const serviceChargePaise =
+    serviceChargeRateBps > 0
+      ? divRoundHalfUp(BigInt(netAfterAllDiscounts) * BigInt(serviceChargeRateBps), 10_000n)
+      : 0;
+
+  const preRoundTotalPaise = totalLinePayableBeforeService + serviceChargePaise;
 
   let roundOffPaise = 0;
   let grandTotalPaise = preRoundTotalPaise;
@@ -208,13 +340,18 @@ export function computeBillTotals(
   return {
     lines,
     subtotalPaise,
-    discountType,
-    discountValueBps,
-    discountPaise,
-    taxablePaise,
-    taxPaise,
-    cgstPaise,
-    sgstPaise,
+    itemDiscountPaise: itemDiscountTotal,
+    discountType: billDisc.type,
+    discountValueBps: billDisc.valueBps,
+    discountPaise: billDisc.amountPaise,
+    serviceChargeRateBps,
+    serviceChargePaise,
+    taxablePaise: totalTaxablePaise,
+    taxPaise: totalTaxPaise,
+    cgstPaise: totalCgstPaise,
+    sgstPaise: totalSgstPaise,
+    igstPaise: totalIgstPaise,
+    gstType,
     roundOffPaise,
     grandTotalPaise,
   };
