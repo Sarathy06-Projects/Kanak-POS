@@ -349,6 +349,7 @@ export function BillingPage() {
   const [orderType, setOrderType] = useState<OrderType>('TAKEAWAY');
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
+  const [showTablePicker, setShowTablePicker] = useState(false);
   const [heldBills, setHeldBills] = useState<Bill[]>([]);
   const [heldModalOpen, setHeldModalOpen] = useState(false);
   const [transferModalOpen, setTransferModalOpen] = useState(false);
@@ -660,8 +661,9 @@ export function BillingPage() {
       { method: 'UPI', amountInput: '' },
     ]);
     setCashTenderedInput('');
-    setOrderType(restaurant?.enableTableManagement && selectedTableId ? 'DINE_IN' : 'TAKEAWAY');
+    setOrderType('TAKEAWAY');
     setSelectedTableId(null);
+    setShowTablePicker(false);
     setGstType(restaurant?.gstType ?? 'INTRA');
     setApplyServiceCharge(Boolean(restaurant?.serviceChargeEnabled));
     setCustomerName('');
@@ -920,6 +922,21 @@ export function BillingPage() {
             <Clock className="h-4 w-4 text-[#0071E3]" />
             Held ({heldBills.length})
           </button>
+          {restaurant?.enableTableManagement && tables.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowTablePicker((prev) => !prev)}
+              className={`min-h-11 rounded-full px-4 text-xs font-semibold transition-all ${
+                selectedTableId || showTablePicker
+                  ? 'border border-[#0071E3]/35 bg-[#0071E3]/10 text-[#0071E3]'
+                  : 'apple-btn-secondary'
+              }`}
+            >
+              {selectedTableId
+                ? `Table: ${tables.find((t) => t.id === selectedTableId)?.name || 'Selected'}`
+                : 'Table (Optional)'}
+            </button>
+          )}
           {effectiveRole === 'OWNER' && (
             <Link to="/menu" className="apple-btn-secondary min-h-11 rounded-full">
               Edit Menu
@@ -927,25 +944,36 @@ export function BillingPage() {
           )}
         </div>
 
-        {/* Optional Dine-in Table Board */}
-        {restaurant?.enableTableManagement && tables.length > 0 && (
+        {/* Optional Collapsible Dine-in Table Selector */}
+        {restaurant?.enableTableManagement && tables.length > 0 && showTablePicker && (
           <div className="mb-4 rounded-2xl border border-black/[0.07] bg-[#F5F5F7]/70 p-3">
             <div className="mb-2 flex items-center justify-between text-xs">
               <span className="font-semibold text-[#1D1D1F]">
-                Tables ({tables.filter((t) => t.status === 'AVAILABLE').length} available)
+                Select Table (Optional · {tables.filter((t) => t.status === 'AVAILABLE').length}{' '}
+                available)
               </span>
-              {selectedTableId && (
+              <div className="flex items-center gap-3">
+                {selectedTableId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTableId(null);
+                      setOrderType('TAKEAWAY');
+                      setShowTablePicker(false);
+                    }}
+                    className="font-semibold text-[#0071E3] hover:underline"
+                  >
+                    Clear Table
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedTableId(null);
-                    setOrderType('TAKEAWAY');
-                  }}
-                  className="font-semibold text-[#0071E3] hover:underline"
+                  onClick={() => setShowTablePicker(false)}
+                  className="font-semibold text-[#6E6E73] hover:text-[#1D1D1F]"
                 >
-                  Switch to Takeaway
+                  Hide
                 </button>
-              )}
+              </div>
             </div>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {tables
@@ -960,10 +988,14 @@ export function BillingPage() {
                       onClick={() => {
                         if (isOccupied && t.currentBillId && t.currentBillId !== draftBillId) {
                           loadDraftById(t.currentBillId);
+                        } else if (isSelected) {
+                          setSelectedTableId(null);
+                          setOrderType('TAKEAWAY');
                         } else {
                           setSelectedTableId(t.id);
                           setOrderType('DINE_IN');
                         }
+                        setShowTablePicker(false);
                       }}
                       className={`shrink-0 rounded-xl border px-3 py-2 text-left text-xs transition-all ${
                         isSelected
@@ -1065,9 +1097,21 @@ export function BillingPage() {
               </h2>
               <p className="text-xs text-[#6E6E73]">
                 {totalCartItems} items selected
-                {selectedTableId
-                  ? ` · Table ${tables.find((t) => t.id === selectedTableId)?.name || ''}`
-                  : ''}
+                {selectedTableId && (
+                  <>
+                    {' · '}Table {tables.find((t) => t.id === selectedTableId)?.name || ''}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTableId(null);
+                        setOrderType('TAKEAWAY');
+                      }}
+                      className="ml-2 font-semibold text-[#0071E3] hover:underline"
+                    >
+                      Clear Table
+                    </button>
+                  </>
+                )}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
