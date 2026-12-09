@@ -504,7 +504,9 @@ export function HistoryPage() {
                       onClick={() =>
                         printReceipt(
                           {
-                            restaurant: selectedDetail.restaurant,
+                            restaurant: restaurant
+                              ? { ...selectedDetail.restaurant, ...restaurant }
+                              : selectedDetail.restaurant,
                             bill: selectedDetail.bill,
                             items: selectedDetail.items,
                           },

@@ -187,14 +187,15 @@ export function AddPrinterWizardModal({
       setManufacturer('Epson');
       setModel('Epson TM-T82 series');
       setProtocol('ESC_POS');
-      setPaperWidth(restaurant?.receiptPaperWidth || '80mm');
+      const defaultPaperWidth = restaurant?.receiptPaperWidth === '58mm' ? '58mm' : '80mm';
+      setPaperWidth(defaultPaperWidth);
       setLocation('Main Counter');
       setPrintDensity('8');
       setAssignedRole('RECEIPT');
       setAssignedPurposes(['RECEIPT']);
       setIsDefault(true);
       setCapabilities(
-        getDefaultCapabilitiesForProtocol('ESC_POS', restaurant?.receiptPaperWidth || '80mm')
+        getDefaultCapabilitiesForProtocol('ESC_POS', defaultPaperWidth)
       );
     }
   }, [open, editingPrinter, restaurant]);

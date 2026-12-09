@@ -1,13 +1,16 @@
+import type { CSSProperties } from 'react';
 import { bpsToPercentString, formatDateTimeInTz, formatMoney } from '../lib/currency';
-import type { Bill, BillItem, PaperWidth, ReceiptAlignment, Restaurant } from '../lib/types';
+import type { Bill, BillItem, ReceiptAlignment, ReceiptPaperWidth, Restaurant } from '../lib/types';
 
 interface ReceiptTemplateProps {
   restaurant: Restaurant;
   bill: Bill;
   items: BillItem[];
-  paperWidthOverride?: PaperWidth;
+  paperWidthOverride?: ReceiptPaperWidth;
+  customWidthMmOverride?: number;
   alignmentOverride?: ReceiptAlignment;
   marginMmOverride?: number;
+  headerTextOverride?: string;
   footerOverride?: string;
   isTestPrint?: boolean;
 }
@@ -17,30 +20,46 @@ export function ReceiptTemplate({
   bill,
   items,
   paperWidthOverride,
+  customWidthMmOverride,
   alignmentOverride,
   marginMmOverride,
+  headerTextOverride,
   footerOverride,
   isTestPrint = false,
 }: ReceiptTemplateProps) {
   const width = paperWidthOverride || restaurant.receiptPaperWidth || '80mm';
+  const customWidthMm = Math.max(
+    40,
+    Math.min(120, Math.round(customWidthMmOverride ?? restaurant.receiptCustomWidthMm ?? 80))
+  );
   const alignment = alignmentOverride || restaurant.receiptAlignment || 'CENTER';
   const marginMm = marginMmOverride ?? restaurant.receiptMarginMm ?? 2;
+  const headerText = headerTextOverride ?? restaurant.receiptHeaderText ?? '';
   const footerText = footerOverride ?? restaurant.receiptFooter;
 
+  const showGstDetails = restaurant.showReceiptGstDetails !== false;
+  const showCustomerInfo = restaurant.showReceiptCustomerInfo !== false;
+  const showCashierInfo = restaurant.showReceiptCashierInfo !== false;
+
   const is58 = width === '58mm';
+  const isCustom = width === 'CUSTOM';
+  const widthClass = is58 ? 'receipt-paper-58' : isCustom ? 'receipt-paper-custom' : 'receipt-paper-80';
   const currency = bill.currency || restaurant.currency || 'INR';
   const timestamp = bill.finalizedAt || bill.createdAt;
   const formattedTime = formatDateTimeInTz(timestamp, restaurant.timezone || 'Asia/Kolkata');
 
+  const containerStyle = {
+    padding: `${marginMm + 6}px`,
+    ...(isCustom ? { '--receipt-custom-width-mm': String(customWidthMm) } : {}),
+  } as CSSProperties;
+
   return (
     <div
-      className={`font-mono-receipt mx-auto box-border max-w-full overflow-hidden border border-black/[0.08] bg-white text-black shadow-sm [overflow-wrap:anywhere] break-words ${
-        is58 ? 'receipt-paper-58' : 'receipt-paper-80'
-      }`}
-      style={{ padding: `${marginMm + 6}px` }}
+      className={`font-mono-receipt mx-auto box-border max-w-full overflow-hidden border border-black/[0.08] bg-white text-black shadow-sm [overflow-wrap:anywhere] break-words ${widthClass}`}
+      style={containerStyle}
     >
       {/* Header uses latest restaurant profile details (PRD 5.1) */}
-      <div className={alignment === 'CENTER' ? 'text-center' : 'text-left'}>
+      <div className={`receipt-header-block ${alignment === 'CENTER' ? 'text-center' : 'text-left'}`}>
         {restaurant.logoUrl && restaurant.showReceiptLogo !== false && (
           <img
             src={restaurant.logoUrl}
@@ -57,15 +76,20 @@ export function ReceiptTemplate({
         >
           {restaurant.name}
         </div>
+        {headerText && (
+          <div className="mt-0.5 whitespace-pre-wrap text-[11px] font-medium text-neutral-800 [overflow-wrap:anywhere]">
+            {headerText}
+          </div>
+        )}
         {restaurant.address && restaurant.showReceiptAddress !== false && (
           <div className="mt-0.5 whitespace-pre-wrap text-[11px] leading-tight text-neutral-800 [overflow-wrap:anywhere]">
             {restaurant.address}
           </div>
         )}
-        {restaurant.phone && restaurant.showPhoneOnReceipt !== false && (
+        {restaurant.phone && restaurant.showPhoneOnReceipt !== false && restaurant.showReceiptAddress !== false && (
           <div className="mt-0.5 text-[11px] [overflow-wrap:anywhere]">Tel: {restaurant.phone}</div>
         )}
-        {restaurant.gstin && restaurant.showGstinOnReceipt !== false && (
+        {restaurant.gstin && restaurant.showGstinOnReceipt !== false && showGstDetails && (
           <div className="mt-0.5 text-[11px] font-semibold [overflow-wrap:anywhere]">
             GSTIN: {restaurant.gstin}
           </div>
@@ -81,7 +105,7 @@ export function ReceiptTemplate({
 
       {isTestPrint && (
         <div className="mb-2 border border-black px-1 py-0.5 text-center text-[11px] font-bold uppercase">
-          *** TEST PRINT ({width}) ***
+          *** TEST PRINT ({isCustom ? `${customWidthMm}mm Custom` : width}) ***
         </div>
       )}
 
@@ -123,7 +147,7 @@ export function ReceiptTemplate({
             </span>
           </div>
         )}
-        {bill.customerName && (
+        {showCustomerInfo && bill.customerName && (
           <div className="flex justify-between gap-2">
             <span className="shrink-0">Customer:</span>
             <span className="min-w-0 text-right [overflow-wrap:anywhere]">
@@ -131,10 +155,12 @@ export function ReceiptTemplate({
             </span>
           </div>
         )}
-        <div className="flex justify-between gap-2">
-          <span className="shrink-0">Cashier:</span>
-          <span className="min-w-0 text-right [overflow-wrap:anywhere]">{bill.createdByName}</span>
-        </div>
+        {showCashierInfo && bill.createdByName && (
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Cashier:</span>
+            <span className="min-w-0 text-right [overflow-wrap:anywhere]">{bill.createdByName}</span>
+          </div>
+        )}
       </div>
 
       <div className="my-2 border-t border-dashed border-black" />
@@ -154,15 +180,17 @@ export function ReceiptTemplate({
           const itemTaxMode = item.taxModeSnapshot ?? bill.taxModeSnapshot;
           const itemDisc = item.discountPaise ?? 0;
           return (
-            <div key={item.id} className="text-[11px]">
+            <div key={item.id} className="receipt-item-row text-[11px]">
               <div className="font-medium leading-tight [overflow-wrap:anywhere]">
                 {item.itemNameSnapshot}
               </div>
               <div className="flex justify-between gap-1 tabular-nums text-neutral-800">
                 <span className="min-w-0 flex-1 text-[10px] text-neutral-600">
-                  {itemTaxMode !== 'NONE' && itemRateBps > 0
-                    ? `GST ${bpsToPercentString(itemRateBps)}%`
-                    : '0% GST'}
+                  {showGstDetails
+                    ? itemTaxMode !== 'NONE' && itemRateBps > 0
+                      ? `GST ${bpsToPercentString(itemRateBps)}%`
+                      : '0% GST'
+                    : ''}
                 </span>
                 <span className="w-7 shrink-0 text-right">{item.quantity}</span>
                 <span className="w-12 shrink-0 text-right sm:w-14">
@@ -186,7 +214,7 @@ export function ReceiptTemplate({
       <div className="my-2 border-t border-dashed border-black" />
 
       {/* Totals */}
-      <div className="space-y-0.5 text-[11px] tabular-nums">
+      <div className="receipt-totals-block space-y-0.5 text-[11px] tabular-nums">
         <div className="flex justify-between gap-2">
           <span className="min-w-0">Subtotal</span>
           <span className="shrink-0">{formatMoney(bill.subtotalPaise, currency)}</span>
@@ -223,7 +251,7 @@ export function ReceiptTemplate({
           </div>
         )}
 
-        {bill.taxPaise > 0 && (
+        {showGstDetails && bill.taxPaise > 0 && (
           <>
             <div className="flex justify-between gap-2 text-[10px] text-neutral-700">
               <span className="min-w-0">
@@ -300,8 +328,8 @@ export function ReceiptTemplate({
         </div>
       )}
 
-      {bill.taxPaise > 0 && items.some((it) => (it.taxPaise ?? 0) > 0) && (
-        <div className="mt-2 border-t border-dashed border-black pt-1.5 text-[9.5px] tabular-nums">
+      {showGstDetails && bill.taxPaise > 0 && items.some((it) => (it.taxPaise ?? 0) > 0) && (
+        <div className="receipt-totals-block mt-2 border-t border-dashed border-black pt-1.5 text-[9.5px] tabular-nums">
           <div className="mb-0.5 font-bold uppercase">GST Summary</div>
           <div className="flex justify-between font-semibold text-neutral-700">
             <span className="w-10">Slab</span>
@@ -345,14 +373,16 @@ export function ReceiptTemplate({
         </div>
       )}
 
-      <div className="my-2 border-t border-dashed border-black" />
+      <div className="receipt-footer-block">
+        <div className="my-2 border-t border-dashed border-black" />
 
-      <div
-        className={`whitespace-pre-wrap text-[11px] leading-snug [overflow-wrap:anywhere] ${
-          alignment === 'CENTER' ? 'text-center' : 'text-left'
-        }`}
-      >
-        {footerText || 'Thank you for visiting!'}
+        <div
+          className={`whitespace-pre-wrap text-[11px] leading-snug [overflow-wrap:anywhere] ${
+            alignment === 'CENTER' ? 'text-center' : 'text-left'
+          }`}
+        >
+          {footerText || 'Thank you for visiting!'}
+        </div>
       </div>
     </div>
   );

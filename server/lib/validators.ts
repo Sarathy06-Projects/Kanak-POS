@@ -11,6 +11,7 @@ export const paymentMethodEnum = z.enum(['CASH', 'UPI', 'CARD', 'SPLIT']);
 export const splitPaymentMethodEnum = z.enum(['CASH', 'UPI', 'CARD']);
 export const orderTypeEnum = z.enum(['DINE_IN', 'TAKEAWAY', 'DELIVERY']);
 export const paperWidthEnum = z.enum(['58mm', '80mm']);
+export const receiptPaperWidthEnum = z.enum(['58mm', '80mm', 'CUSTOM']);
 export const alignmentEnum = z.enum(['LEFT', 'CENTER']);
 export const printerRouteEnum = z.enum(['BROWSER', 'EDGE_HUB']);
 
@@ -121,12 +122,17 @@ export const updateRestaurantSchema = z.object({
 });
 
 export const updatePrinterSettingsSchema = z.object({
-  receiptPaperWidth: paperWidthEnum,
+  receiptPaperWidth: receiptPaperWidthEnum,
+  receiptCustomWidthMm: z.number().int().min(40).max(120).optional().default(80),
   receiptMarginMm: z.number().int().min(0).max(10),
   receiptAlignment: alignmentEnum,
   printerRoute: printerRouteEnum,
   printerName: z.string().trim().min(1).max(120),
+  receiptHeaderText: z.string().trim().max(180).optional().default(''),
   receiptFooter: z.string().trim().max(240),
+  showReceiptGstDetails: z.boolean().optional(),
+  showReceiptCustomerInfo: z.boolean().optional(),
+  showReceiptCashierInfo: z.boolean().optional(),
 });
 
 export const joinRestaurantSchema = z.object({
@@ -523,11 +529,13 @@ export const printerConnectionStatusSchema = z.object({
 });
 
 export const updateFullPrinterSettingsSchema = z.object({
-  receiptPaperWidth: paperWidthEnum,
+  receiptPaperWidth: receiptPaperWidthEnum,
+  receiptCustomWidthMm: z.number().int().min(40).max(120).optional().default(80),
   receiptMarginMm: z.number().int().min(0).max(10),
   receiptAlignment: alignmentEnum,
   printerRoute: printerRouteEnum,
   printerName: z.string().trim().min(1).max(120),
+  receiptHeaderText: z.string().trim().max(180).optional().default(''),
   receiptFooter: z.string().trim().max(240),
   defaultReceiptPrinterId: z.string().uuid().optional().nullable(),
   defaultKitchenPrinterId: z.string().uuid().optional().nullable(),
@@ -538,6 +546,9 @@ export const updateFullPrinterSettingsSchema = z.object({
   showReceiptAddress: z.boolean().default(true),
   showReceiptInvoiceNumber: z.boolean().default(true),
   showReceiptPaymentDetails: z.boolean().default(true),
+  showReceiptGstDetails: z.boolean().optional().default(true),
+  showReceiptCustomerInfo: z.boolean().optional().default(true),
+  showReceiptCashierInfo: z.boolean().optional().default(true),
   showReceiptQrCode: z.boolean().default(false),
 });
 

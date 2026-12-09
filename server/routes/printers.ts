@@ -1061,10 +1061,12 @@ printerRoutes.put('/printers/settings', requireOwner, async (c) => {
       .update(restaurants)
       .set({
         receiptPaperWidth: input.receiptPaperWidth,
+        receiptCustomWidthMm: input.receiptCustomWidthMm ?? 80,
         receiptMarginMm: input.receiptMarginMm,
         receiptAlignment: input.receiptAlignment,
         printerRoute: input.printerRoute,
         printerName: input.printerName,
+        receiptHeaderText: input.receiptHeaderText ?? '',
         receiptFooter: input.receiptFooter,
         defaultReceiptPrinterId: input.defaultReceiptPrinterId ?? null,
         defaultKitchenPrinterId: input.defaultKitchenPrinterId ?? null,
@@ -1075,6 +1077,9 @@ printerRoutes.put('/printers/settings', requireOwner, async (c) => {
         showReceiptAddress: input.showReceiptAddress,
         showReceiptInvoiceNumber: input.showReceiptInvoiceNumber,
         showReceiptPaymentDetails: input.showReceiptPaymentDetails,
+        showReceiptGstDetails: input.showReceiptGstDetails ?? true,
+        showReceiptCustomerInfo: input.showReceiptCustomerInfo ?? true,
+        showReceiptCashierInfo: input.showReceiptCashierInfo ?? true,
         showReceiptQrCode: input.showReceiptQrCode,
         updatedAt: new Date(),
       })

@@ -1665,7 +1665,7 @@ export function BillingPage() {
                   onChange={(e) => setSelectedPrinterId(e.target.value)}
                   className="apple-input h-9 text-xs"
                 >
-                  <option value="BROWSER">Browser Print Dialog (Fallback)</option>
+                  <option value="BROWSER">Browser Print Dialog (window.print)</option>
                   {availablePrinters.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.connectionType} · {p.paperWidth})
@@ -1724,7 +1724,10 @@ export function BillingPage() {
                       selectedPrinterId && selectedPrinterId !== 'BROWSER'
                         ? availablePrinters.find((p) => p.id === selectedPrinterId) || null
                         : null;
-                    const res = await printReceipt(finalizedReceipt, 'REPRINT', {
+                    const latestDoc = restaurant
+                      ? { ...finalizedReceipt, restaurant: { ...finalizedReceipt.restaurant, ...restaurant } }
+                      : finalizedReceipt;
+                    const res = await printReceipt(latestDoc, 'REPRINT', {
                       printer: chosenPrinter,
                       forceBrowserFallback: selectedPrinterId === 'BROWSER',
                     });

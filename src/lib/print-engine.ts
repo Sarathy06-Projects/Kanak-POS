@@ -11,10 +11,55 @@ import {
   type PrinterConnectionType,
   type PrinterProtocolType,
 } from './printer-registry';
-import type { ReceiptDocument, RestaurantPrinter } from './types';
+import type { ReceiptDocument, ReceiptPaperWidth, RestaurantPrinter } from './types';
 
 const DEFAULT_BRIDGE_URL = 'http://127.0.0.1:17420';
 const inFlightPrintKeys = new Set<string>();
+const DYNAMIC_PRINT_STYLE_ID = 'kanak-print-page-style';
+
+export function resolveReceiptPaperMm(
+  paperWidth: ReceiptPaperWidth | undefined,
+  customWidthMm?: number | null
+): number {
+  if (paperWidth === '58mm') return 58;
+  if (paperWidth === 'CUSTOM') {
+    const num = Number(customWidthMm ?? 80);
+    return Math.max(40, Math.min(120, Number.isFinite(num) ? Math.round(num) : 80));
+  }
+  return 80;
+}
+
+export function applyDynamicPrintPageStyle(widthMm: number): void {
+  if (typeof document === 'undefined') return;
+  const clamped = Math.max(40, Math.min(120, Math.round(widthMm)));
+  let styleEl = document.getElementById(DYNAMIC_PRINT_STYLE_ID) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = DYNAMIC_PRINT_STYLE_ID;
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = `@media print { @page { size: ${clamped}mm auto; margin: 0; } }`;
+}
+
+async function waitForPrintPortalImages(timeoutMs = 1200): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const portal = document.getElementById('receipt-print-portal');
+  if (!portal) return;
+  const imgs = Array.from(portal.querySelectorAll('img')).filter((img) => !img.complete);
+  if (!imgs.length) return;
+  await Promise.race([
+    Promise.all(
+      imgs.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            img.addEventListener('load', () => resolve(), { once: true });
+            img.addEventListener('error', () => resolve(), { once: true });
+          })
+      )
+    ),
+    new Promise<void>((resolve) => globalThis.setTimeout(resolve, timeoutMs)),
+  ]);
+}
 
 export interface LocalBridgeHealth {
   reachable: boolean;
@@ -262,9 +307,17 @@ export async function executeReceiptPrint(params: {
   jobType: 'INITIAL' | 'REPRINT' | 'TEST';
   targetPrinter?: RestaurantPrinter | null;
   forceBrowserFallback?: boolean;
+  skipJobPersistence?: boolean;
   onRenderBrowserDoc: (doc: ReceiptDocument) => void;
 }): Promise<PrintExecutionResult> {
-  const { doc, jobType, targetPrinter, forceBrowserFallback, onRenderBrowserDoc } = params;
+  const {
+    doc,
+    jobType,
+    targetPrinter,
+    forceBrowserFallback,
+    skipJobPersistence = false,
+    onRenderBrowserDoc,
+  } = params;
   const billKey = jobType === 'TEST' ? `TEST:${targetPrinter?.id || 'browser'}` : `${jobType}:${doc.bill.id}`;
 
   if (jobType === 'INITIAL' && inFlightPrintKeys.has(billKey)) {
@@ -281,41 +334,45 @@ export async function executeReceiptPrint(params: {
   try {
     const useBridge =
       !forceBrowserFallback &&
+      !skipJobPersistence &&
       Boolean(targetPrinter && targetPrinter.connectionType !== 'BROWSER' && targetPrinter.protocol !== 'BROWSER');
 
     const bridgeHealth = useBridge && targetPrinter ? await checkLocalBridgeHealth() : null;
     const directBridgeDispatch = Boolean(useBridge && bridgeHealth?.reachable);
 
     const printerRoute = useBridge ? 'EDGE_HUB' : 'BROWSER';
-    const paperWidth = targetPrinter?.paperWidth || doc.restaurant.receiptPaperWidth || '80mm';
+    const rawPaperWidth = targetPrinter?.paperWidth || doc.restaurant.receiptPaperWidth || '80mm';
+    const jobLogPaperWidth: '58mm' | '80mm' = rawPaperWidth === '58mm' ? '58mm' : '80mm';
     const protocol = targetPrinter?.protocol || (useBridge ? 'ESC_POS' : 'BROWSER');
     const idempotencyKey =
       jobType === 'INITIAL' && doc.bill.id ? `init_${doc.bill.id}` : undefined;
 
-    const recordRes = await api
-      .recordPrintJob({
-        billId: jobType === 'TEST' ? null : doc.bill.id,
-        printerId: targetPrinter?.id ?? null,
-        printPurpose:
-          jobType === 'TEST' ? 'TEST' : targetPrinter?.assignedRole || 'RECEIPT',
-        protocol,
-        jobType,
-        printerRoute,
-        paperWidth,
-        // Mark SENT immediately when dispatching directly from this browser so the cloud poller does not double-print
-        status: useBridge ? (directBridgeDispatch ? 'SENT' : 'QUEUED') : 'SENT',
-        idempotencyKey,
-      })
-      .catch(() => null);
+    if (!skipJobPersistence) {
+      const recordRes = await api
+        .recordPrintJob({
+          billId: jobType === 'TEST' ? null : doc.bill.id,
+          printerId: targetPrinter?.id ?? null,
+          printPurpose:
+            jobType === 'TEST' ? 'TEST' : targetPrinter?.assignedRole || 'RECEIPT',
+          protocol,
+          jobType,
+          printerRoute,
+          paperWidth: jobLogPaperWidth,
+          // Mark SENT immediately when dispatching directly from this browser so the cloud poller does not double-print
+          status: useBridge ? (directBridgeDispatch ? 'SENT' : 'QUEUED') : 'SENT',
+          idempotencyKey,
+        })
+        .catch(() => null);
 
-    recordedJobId = recordRes?.printJob?.id ?? null;
+      recordedJobId = recordRes?.printJob?.id ?? null;
 
-    if (recordRes?.idempotentReplay && recordRes.printJob.status === 'PRINTED') {
-      return {
-        outcome: 'DUPLICATE_SKIPPED',
-        printJobId: recordedJobId,
-        message: 'Initial print was already completed for this bill. Use Reprint if another copy is needed.',
-      };
+      if (recordRes?.idempotentReplay && recordRes.printJob.status === 'PRINTED') {
+        return {
+          outcome: 'DUPLICATE_SKIPPED',
+          printJobId: recordedJobId,
+          message: 'Initial print was already completed for this bill. Use Reprint if another copy is needed.',
+        };
+      }
     }
 
     if (useBridge && targetPrinter) {
@@ -405,21 +462,33 @@ export async function executeReceiptPrint(params: {
       };
     }
 
-    // Browser OS print dialog fallback
+    // Browser OS print dialog (window.print)
+    const effectivePaperWidth: ReceiptPaperWidth =
+      forceBrowserFallback || skipJobPersistence
+        ? doc.restaurant.receiptPaperWidth || '80mm'
+        : targetPrinter?.paperWidth || doc.restaurant.receiptPaperWidth || '80mm';
+    const widthMm = resolveReceiptPaperMm(
+      effectivePaperWidth,
+      doc.restaurant.receiptCustomWidthMm
+    );
+
     const effectiveDoc: ReceiptDocument = {
       ...doc,
       restaurant: {
         ...doc.restaurant,
-        receiptPaperWidth: paperWidth,
+        receiptPaperWidth: effectivePaperWidth,
+        receiptCustomWidthMm: widthMm,
         printerRoute: 'BROWSER',
       },
     };
     onRenderBrowserDoc(effectiveDoc);
+    applyDynamicPrintPageStyle(widthMm);
 
     await new Promise<void>((resolve, reject) => {
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
+        requestAnimationFrame(async () => {
           try {
+            await waitForPrintPortalImages();
             window.print();
             resolve();
           } catch (err) {
@@ -436,7 +505,9 @@ export async function executeReceiptPrint(params: {
       outcome: 'PRINTED',
       printJobId: recordedJobId,
       usedFallbackBrowserPrint: true,
-      message: 'Browser print dialog opened (OS confirmation required).',
+      message: skipJobPersistence
+        ? 'Browser print dialog opened for Test Print (no transaction saved).'
+        : 'Browser print dialog opened (select your installed or PDF printer).',
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Printing failed';

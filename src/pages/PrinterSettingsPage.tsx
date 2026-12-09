@@ -32,12 +32,12 @@ import {
 import type {
   Bill,
   BillItem,
-  PaperWidth,
   PrintBridge,
   PrinterOverviewResponse,
   PrinterRoute,
   PrintJob,
   ReceiptAlignment,
+  ReceiptPaperWidth,
   RestaurantPrinter,
 } from '../lib/types';
 import { ReceiptTemplate } from '../components/ReceiptTemplate';
@@ -88,7 +88,9 @@ export function PrinterSettingsPage() {
   } | null>(null);
 
   // Settings Tab State
-  const [paperWidth, setPaperWidth] = useState<PaperWidth>(restaurant?.receiptPaperWidth || '80mm');
+  const [paperWidth, setPaperWidth] = useState<ReceiptPaperWidth>(
+    restaurant?.receiptPaperWidth || '80mm'
+  );
   const [marginMm, setMarginMm] = useState<number>(restaurant?.receiptMarginMm ?? 2);
   const [alignment, setAlignment] = useState<ReceiptAlignment>(
     restaurant?.receiptAlignment || 'CENTER'

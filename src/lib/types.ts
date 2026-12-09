@@ -6,6 +6,7 @@ export type SplitPaymentMethod = 'CASH' | 'UPI' | 'CARD';
 export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY';
 export type BillStatus = 'DRAFT' | 'FINALIZED' | 'CANCELLED';
 export type PaperWidth = '58mm' | '80mm';
+export type ReceiptPaperWidth = '58mm' | '80mm' | 'CUSTOM';
 export type ReceiptAlignment = 'LEFT' | 'CENTER';
 export type PrinterRoute = 'BROWSER' | 'EDGE_HUB';
 export type DiscountType = 'NONE' | 'PERCENT' | 'FLAT';
@@ -55,7 +56,9 @@ export interface Restaurant {
   maxDiscountPercentBps: number;
   roundToNearestRupee: boolean;
   receiptFooter: string;
-  receiptPaperWidth: PaperWidth;
+  receiptHeaderText?: string;
+  receiptPaperWidth: ReceiptPaperWidth;
+  receiptCustomWidthMm?: number;
   receiptMarginMm: number;
   receiptAlignment: ReceiptAlignment;
   printerRoute: PrinterRoute;
@@ -69,6 +72,9 @@ export interface Restaurant {
   showReceiptAddress?: boolean;
   showReceiptInvoiceNumber?: boolean;
   showReceiptPaymentDetails?: boolean;
+  showReceiptGstDetails?: boolean;
+  showReceiptCustomerInfo?: boolean;
+  showReceiptCashierInfo?: boolean;
   showReceiptQrCode?: boolean;
   kotTemplateConfig?: KotTemplateConfigClient;
   printRoutingConfig?: PrintRoutingConfigClient;
@@ -603,7 +609,7 @@ export interface PublicDigitalReceipt {
   restaurantGstin: string | null;
   restaurantFssai: string | null;
   receiptFooter: string | null;
-  receiptPaperWidth: PaperWidth;
+  receiptPaperWidth: ReceiptPaperWidth;
   timezone: string;
   expiresAt: string;
   items: Array<{

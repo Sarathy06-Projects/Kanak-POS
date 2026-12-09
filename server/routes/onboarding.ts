@@ -493,11 +493,22 @@ onboardingRoutes.put('/restaurant/printer', requireOwner, async (c) => {
       .update(restaurants)
       .set({
         receiptPaperWidth: input.receiptPaperWidth,
+        receiptCustomWidthMm: input.receiptCustomWidthMm ?? 80,
         receiptMarginMm: input.receiptMarginMm,
         receiptAlignment: input.receiptAlignment,
         printerRoute: input.printerRoute,
         printerName: input.printerName,
+        receiptHeaderText: input.receiptHeaderText ?? '',
         receiptFooter: input.receiptFooter,
+        ...(typeof input.showReceiptGstDetails === 'boolean'
+          ? { showReceiptGstDetails: input.showReceiptGstDetails }
+          : {}),
+        ...(typeof input.showReceiptCustomerInfo === 'boolean'
+          ? { showReceiptCustomerInfo: input.showReceiptCustomerInfo }
+          : {}),
+        ...(typeof input.showReceiptCashierInfo === 'boolean'
+          ? { showReceiptCashierInfo: input.showReceiptCashierInfo }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(restaurants.id, ctx.tenantId))

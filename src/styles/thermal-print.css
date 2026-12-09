@@ -1,4 +1,4 @@
-/* Dedicated Thermal Browser Print Stylesheet (58mm & 80mm roll support) */
+/* Dedicated Thermal Browser Print Stylesheet (58mm, 80mm, & Custom roll widths) */
 
 #receipt-print-portal {
   display: none;
@@ -17,6 +17,7 @@
     padding: 0 !important;
     width: auto !important;
     height: auto !important;
+    overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -31,16 +32,25 @@
     width: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
 
   #receipt-print-portal .thermal-print-copy {
-    break-inside: avoid;
-    page-break-inside: avoid;
+    width: 100% !important;
   }
 
   #receipt-print-portal .thermal-print-copy + .thermal-print-copy {
     break-before: page;
     page-break-before: always;
+  }
+
+  /* Avoid breaking header, individual line items, totals, or footer mid-row */
+  #receipt-print-portal .receipt-header-block,
+  #receipt-print-portal .receipt-item-row,
+  #receipt-print-portal .receipt-totals-block,
+  #receipt-print-portal .receipt-footer-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   #receipt-print-portal .receipt-paper-58,
@@ -49,6 +59,8 @@
     max-width: 58mm !important;
     margin: 0 auto !important;
     padding: 2mm !important;
+    box-sizing: border-box !important;
+    overflow-wrap: anywhere !important;
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;
@@ -60,6 +72,21 @@
     max-width: 80mm !important;
     margin: 0 auto !important;
     padding: 2mm !important;
+    box-sizing: border-box !important;
+    overflow-wrap: anywhere !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+
+  #receipt-print-portal .receipt-paper-custom,
+  #receipt-print-portal .print-width-custom {
+    width: calc(var(--receipt-custom-width-mm, 80) * 1mm - 4mm) !important;
+    max-width: calc(var(--receipt-custom-width-mm, 80) * 1mm) !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    box-sizing: border-box !important;
+    overflow-wrap: anywhere !important;
     box-shadow: none !important;
     border: none !important;
     background: #ffffff !important;

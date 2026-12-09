@@ -3,18 +3,15 @@ import { Printer, RotateCcw, Save } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { api } from '../../lib/api';
-import {
-  buildVirtualEscPosReceipt,
-  compileKotPrintPayload,
-} from '../../lib/escpos-engine';
+import { compileKotPrintPayload } from '../../lib/escpos-engine';
 import { getDefaultCapabilitiesForProtocol } from '../../lib/printer-registry';
 import { DEFAULT_KOT_TEMPLATE_CONFIG } from '../../lib/print-routing';
 import { buildSampleReceipt } from '../../lib/printer-sample';
 import type {
   KotTemplateConfigClient,
-  PaperWidth,
   PrinterOverviewResponse,
   ReceiptAlignment,
+  ReceiptPaperWidth,
 } from '../../lib/types';
 import { AppleSegmented, AppleSwitch } from '../../components/AppleControls';
 import { ReceiptTemplate } from '../../components/ReceiptTemplate';
@@ -33,9 +30,15 @@ export function ReceiptKotTemplatesPage() {
   const [saving, setSaving] = useState(false);
 
   // Customer Receipt Template State
-  const [paperWidth, setPaperWidth] = useState<PaperWidth>(restaurant?.receiptPaperWidth || '80mm');
+  const [paperWidth, setPaperWidth] = useState<ReceiptPaperWidth>(
+    restaurant?.receiptPaperWidth || '80mm'
+  );
+  const [customWidthMm, setCustomWidthMm] = useState<number>(restaurant?.receiptCustomWidthMm ?? 80);
   const [marginMm, setMarginMm] = useState<number>(restaurant?.receiptMarginMm ?? 2);
   const [alignment, setAlignment] = useState<ReceiptAlignment>(restaurant?.receiptAlignment || 'CENTER');
+  const [receiptHeaderText, setReceiptHeaderText] = useState<string>(
+    restaurant?.receiptHeaderText || ''
+  );
   const [receiptFooter, setReceiptFooter] = useState<string>(
     restaurant?.receiptFooter || 'Thank you for dining with us!'
   );
@@ -43,6 +46,15 @@ export function ReceiptKotTemplatesPage() {
   const [showAddress, setShowAddress] = useState<boolean>(restaurant?.showReceiptAddress ?? true);
   const [showInvoiceNo, setShowInvoiceNo] = useState<boolean>(
     restaurant?.showReceiptInvoiceNumber ?? true
+  );
+  const [showGstDetails, setShowGstDetails] = useState<boolean>(
+    restaurant?.showReceiptGstDetails ?? true
+  );
+  const [showCustomerInfo, setShowCustomerInfo] = useState<boolean>(
+    restaurant?.showReceiptCustomerInfo ?? true
+  );
+  const [showCashierInfo, setShowCashierInfo] = useState<boolean>(
+    restaurant?.showReceiptCashierInfo ?? true
   );
   const [showPayment, setShowPayment] = useState<boolean>(
     restaurant?.showReceiptPaymentDetails ?? true
@@ -59,12 +71,17 @@ export function ReceiptKotTemplatesPage() {
       setData(ov);
       if (ov.restaurant) {
         setPaperWidth(ov.restaurant.receiptPaperWidth);
+        setCustomWidthMm(ov.restaurant.receiptCustomWidthMm ?? 80);
         setMarginMm(ov.restaurant.receiptMarginMm);
         setAlignment(ov.restaurant.receiptAlignment);
+        setReceiptHeaderText(ov.restaurant.receiptHeaderText || '');
         setReceiptFooter(ov.restaurant.receiptFooter);
         setShowLogo(ov.restaurant.showReceiptLogo ?? true);
         setShowAddress(ov.restaurant.showReceiptAddress ?? true);
         setShowInvoiceNo(ov.restaurant.showReceiptInvoiceNumber ?? true);
+        setShowGstDetails(ov.restaurant.showReceiptGstDetails ?? true);
+        setShowCustomerInfo(ov.restaurant.showReceiptCustomerInfo ?? true);
+        setShowCashierInfo(ov.restaurant.showReceiptCashierInfo ?? true);
         setShowPayment(ov.restaurant.showReceiptPaymentDetails ?? true);
         setShowQrCode(ov.restaurant.showReceiptQrCode ?? false);
         setEnableCut(ov.restaurant.enableCutCommand ?? true);
@@ -93,10 +110,12 @@ export function ReceiptKotTemplatesPage() {
     try {
       const res = await api.updateFullPrinterSettings({
         receiptPaperWidth: paperWidth,
+        receiptCustomWidthMm: Math.max(40, Math.min(120, Math.round(customWidthMm || 80))),
         receiptMarginMm: marginMm,
         receiptAlignment: alignment,
         printerRoute: activeRest.printerRoute,
         printerName: activeRest.printerName,
+        receiptHeaderText,
         receiptFooter,
         defaultReceiptPrinterId: activeRest.defaultReceiptPrinterId ?? null,
         defaultKitchenPrinterId: activeRest.defaultKitchenPrinterId ?? null,
@@ -106,6 +125,9 @@ export function ReceiptKotTemplatesPage() {
         showReceiptLogo: showLogo,
         showReceiptAddress: showAddress,
         showReceiptInvoiceNumber: showInvoiceNo,
+        showReceiptGstDetails: showGstDetails,
+        showReceiptCustomerInfo: showCustomerInfo,
+        showReceiptCashierInfo: showCashierInfo,
         showReceiptPaymentDetails: showPayment,
         showReceiptQrCode: showQrCode,
       });
@@ -134,12 +156,17 @@ export function ReceiptKotTemplatesPage() {
   const handleRestoreDefaults = () => {
     if (mode === 'RECEIPT') {
       setPaperWidth('80mm');
+      setCustomWidthMm(80);
       setMarginMm(2);
       setAlignment('CENTER');
+      setReceiptHeaderText('');
       setReceiptFooter('Thank you for dining with us!');
       setShowLogo(true);
       setShowAddress(true);
       setShowInvoiceNo(true);
+      setShowGstDetails(true);
+      setShowCustomerInfo(true);
+      setShowCashierInfo(true);
       setShowPayment(true);
       setShowQrCode(false);
       setEnableCut(true);
@@ -196,43 +223,6 @@ export function ReceiptKotTemplatesPage() {
     );
   }, [kotCfg]);
 
-  const sampleEscReceipt = useMemo(() => {
-    return buildVirtualEscPosReceipt(
-      {
-        restaurantName: activeRest?.name || 'Kanak Restaurant',
-        address: showAddress ? activeRest?.address : null,
-        phone: activeRest?.phone,
-        gstin: activeRest?.gstin,
-        fssaiNumber: activeRest?.fssaiNumber,
-        billNumber: 'INV-1042',
-        dateTimeText: new Date().toLocaleString('en-IN'),
-        customerName: 'Guest Customer',
-        paymentMethod: 'UPI',
-        items: [
-          { name: 'Masala Dosa', quantity: 2, unitPriceFormatted: 'Rs. 90.00', lineTotalFormatted: 'Rs. 180.00' },
-          { name: 'Filter Coffee', quantity: 2, unitPriceFormatted: 'Rs. 40.00', lineTotalFormatted: 'Rs. 80.00' },
-        ],
-        subtotalFormatted: 'Rs. 260.00',
-        taxLines: [
-          { label: 'CGST 2.5%', amountFormatted: 'Rs. 6.50' },
-          { label: 'SGST 2.5%', amountFormatted: 'Rs. 6.50' },
-        ],
-        totalFormatted: 'Rs. 273.00',
-        footerText: receiptFooter,
-        qrPayload: 'KANAK:INV-1042:273.00',
-        paperWidth,
-        alignment,
-        showLogo,
-        showAddress,
-        showInvoiceNumber: showInvoiceNo,
-        showPaymentDetails: showPayment,
-        showQrCode,
-        enableCutCommand: enableCut,
-      },
-      getDefaultCapabilitiesForProtocol('ESC_POS', paperWidth)
-    );
-  }, [activeRest, paperWidth, alignment, receiptFooter, showLogo, showAddress, showInvoiceNo, showPayment, showQrCode, enableCut]);
-
   return (
     <PrinterCenterLayout
       title="Receipt & KOT Templates"
@@ -287,12 +277,17 @@ export function ReceiptKotTemplatesPage() {
                           restaurant: {
                             ...activeRest,
                             receiptPaperWidth: paperWidth,
+                            receiptCustomWidthMm: customWidthMm,
                             receiptMarginMm: marginMm,
                             receiptAlignment: alignment,
+                            receiptHeaderText,
                             receiptFooter,
                             showReceiptLogo: showLogo,
                             showReceiptAddress: showAddress,
                             showReceiptInvoiceNumber: showInvoiceNo,
+                            showReceiptGstDetails: showGstDetails,
+                            showReceiptCustomerInfo: showCustomerInfo,
+                            showReceiptCashierInfo: showCashierInfo,
                             showReceiptPaymentDetails: showPayment,
                             showReceiptQrCode: showQrCode,
                             enableCutCommand: enableCut,
@@ -301,27 +296,29 @@ export function ReceiptKotTemplatesPage() {
                           items: sampleReceipt.items,
                           isTestPrint: true,
                         },
-                        'TEST'
+                        'TEST',
+                        { forceBrowserFallback: true, skipJobPersistence: true }
                       )
                     }
-                    className="apple-btn-secondary min-h-8 px-3 text-xs"
+                    className="apple-btn-primary min-h-8 px-3 text-xs"
                   >
                     <Printer className="h-3.5 w-3.5" />
-                    Sample Test Print
+                    Test Print
                   </button>
                 )}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block font-semibold text-[#3A3A3C]">Paper Width</label>
+                  <label className="mb-1 block font-semibold text-[#3A3A3C]">Paper Size</label>
                   <AppleSegmented
                     value={paperWidth}
-                    onChange={setPaperWidth}
+                    onChange={(v) => setPaperWidth(v as ReceiptPaperWidth)}
                     fullWidth
                     options={[
                       { value: '58mm', label: '58mm' },
                       { value: '80mm', label: '80mm' },
+                      { value: 'CUSTOM', label: 'Custom' },
                     ]}
                   />
                 </div>
@@ -339,11 +336,60 @@ export function ReceiptKotTemplatesPage() {
                 </div>
               </div>
 
+              {paperWidth === 'CUSTOM' && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block font-semibold text-[#3A3A3C]">
+                      Custom Paper Width (mm)
+                    </label>
+                    <input
+                      type="number"
+                      min={40}
+                      max={120}
+                      value={customWidthMm}
+                      onChange={(e) =>
+                        setCustomWidthMm(Math.max(40, Math.min(120, Number(e.target.value) || 80)))
+                      }
+                      className="apple-input text-xs font-mono-receipt"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-[#3A3A3C]">
+                      Inner Padding (mm)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={marginMm}
+                      onChange={(e) => setMarginMm(Math.max(0, Math.min(10, Number(e.target.value) || 0)))}
+                      className="apple-input text-xs font-mono-receipt"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#3A3A3C]">
+                  Restaurant Header Sub-line (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={receiptHeaderText}
+                  onChange={(e) => setReceiptHeaderText(e.target.value)}
+                  placeholder="e.g. Authentic South Indian Kitchen · Tax Invoice"
+                  className="apple-input text-xs"
+                />
+              </div>
+
               <div className="divide-y divide-black/[0.06] rounded-lg border border-black/[0.07]">
                 {[
                   ['Show Restaurant Logo', showLogo, setShowLogo],
-                  ['Show Address & Contact', showAddress, setShowAddress],
-                  ['Show Bill Number & GST/FSSAI', showInvoiceNo, setShowInvoiceNo],
+                  ['Show Address & Phone', showAddress, setShowAddress],
+                  ['Show Invoice Number', showInvoiceNo, setShowInvoiceNo],
+                  ['Show GST Details (GSTIN, CGST/SGST/IGST)', showGstDetails, setShowGstDetails],
+                  ['Show Customer Information', showCustomerInfo, setShowCustomerInfo],
+                  ['Show Cashier Information', showCashierInfo, setShowCashierInfo],
                   ['Show Payment Mode Details', showPayment, setShowPayment],
                   ['Include Scannable Verification QR', showQrCode, setShowQrCode],
                   ['Enable Auto-Cut (GS V)', enableCut, setEnableCut],
@@ -473,34 +519,49 @@ export function ReceiptKotTemplatesPage() {
         <div className="rounded-xl border border-black/[0.08] bg-white p-5 space-y-3 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[#1D1D1F]">
-              Live {mode === 'RECEIPT' ? `${paperWidth} Customer Receipt` : `${kotCfg.paperWidth} Kitchen Ticket`} Preview
+              Live{' '}
+              {mode === 'RECEIPT'
+                ? `${paperWidth === 'CUSTOM' ? `${customWidthMm}mm Custom` : paperWidth} Customer Receipt`
+                : `${kotCfg.paperWidth} Kitchen Ticket`}{' '}
+              Preview
             </h2>
             <span className="text-[11px] font-semibold text-[#6E6E73]">
               {mode === 'RECEIPT'
-                ? `${sampleEscReceipt.columnsPerLine} cols ESC/POS`
-                : `${kotCompiledPreview.columnsPerLine} cols KOT ESC/POS`}
+                ? `${paperWidth === 'CUSTOM' ? `${customWidthMm}mm` : paperWidth} · Browser Print`
+                : `${kotCompiledPreview.columnsPerLine} cols KOT (${kotCfg.paperWidth})`}
             </span>
           </div>
 
           {mode === 'RECEIPT' && activeRest && sampleReceipt ? (
-            <div className="overflow-x-auto rounded-xl bg-[#E8E8ED] p-4">
-              <ReceiptTemplate
-                restaurant={{
-                  ...activeRest,
-                  receiptPaperWidth: paperWidth,
-                  receiptMarginMm: marginMm,
-                  receiptAlignment: alignment,
-                  receiptFooter,
-                  showReceiptLogo: showLogo,
-                  showReceiptAddress: showAddress,
-                  showReceiptInvoiceNumber: showInvoiceNo,
-                  showReceiptPaymentDetails: showPayment,
-                  showReceiptQrCode: showQrCode,
-                }}
-                bill={sampleReceipt.bill}
-                items={sampleReceipt.items}
-              />
-            </div>
+            <>
+              <div className="overflow-x-auto rounded-xl bg-[#E8E8ED] p-4">
+                <ReceiptTemplate
+                  restaurant={{
+                    ...activeRest,
+                    receiptPaperWidth: paperWidth,
+                    receiptCustomWidthMm: customWidthMm,
+                    receiptMarginMm: marginMm,
+                    receiptAlignment: alignment,
+                    receiptHeaderText,
+                    receiptFooter,
+                    showReceiptLogo: showLogo,
+                    showReceiptAddress: showAddress,
+                    showReceiptInvoiceNumber: showInvoiceNo,
+                    showReceiptGstDetails: showGstDetails,
+                    showReceiptCustomerInfo: showCustomerInfo,
+                    showReceiptCashierInfo: showCashierInfo,
+                    showReceiptPaymentDetails: showPayment,
+                    showReceiptQrCode: showQrCode,
+                  }}
+                  bill={sampleReceipt.bill}
+                  items={sampleReceipt.items}
+                />
+              </div>
+              <div className="rounded-lg border border-black/[0.06] bg-[#F5F5F7] p-3 text-[11px] leading-relaxed text-[#6E6E73]">
+                <strong className="text-[#1D1D1F]">Browser Print Behavior (Chrome &amp; Edge):</strong>{' '}
+                Clicking Print opens the OS print dialog (`window.print()`) so cashiers can pick any USB, LAN, Bluetooth, office, or Save-as-PDF printer. Match the paper width in your OS printer preferences to avoid scaling. Test Print never creates a real invoice or transaction.
+              </div>
+            </>
           ) : (
             <ThermalPaperPreview
               rendered={kotCompiledPreview.rendered}

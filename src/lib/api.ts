@@ -31,6 +31,7 @@ import type {
   PrintRoutingConfigClient,
   PublicDigitalReceipt,
   ReceiptAlignment,
+  ReceiptPaperWidth,
   ReportsSummaryResponse,
   Restaurant,
   RestaurantPrinter,
@@ -222,11 +223,13 @@ export const api = {
   },
 
   updatePrinterSettings: async (data: {
-    receiptPaperWidth: PaperWidth;
+    receiptPaperWidth: ReceiptPaperWidth;
+    receiptCustomWidthMm?: number;
     receiptMarginMm: number;
     receiptAlignment: ReceiptAlignment;
     printerRoute: PrinterRoute;
     printerName: string;
+    receiptHeaderText?: string;
     receiptFooter: string;
   }) => {
     const res = await apiRequest<{ restaurant: Restaurant }>('/restaurant/printer', {
@@ -740,11 +743,13 @@ export const api = {
   },
 
   updateFullPrinterSettings: async (data: {
-    receiptPaperWidth: PaperWidth;
+    receiptPaperWidth: ReceiptPaperWidth;
+    receiptCustomWidthMm?: number;
     receiptMarginMm: number;
     receiptAlignment: ReceiptAlignment;
     printerRoute: PrinterRoute;
     printerName: string;
+    receiptHeaderText?: string;
     receiptFooter: string;
     defaultReceiptPrinterId?: string | null;
     defaultKitchenPrinterId?: string | null;
@@ -755,6 +760,9 @@ export const api = {
     showReceiptAddress: boolean;
     showReceiptInvoiceNumber: boolean;
     showReceiptPaymentDetails: boolean;
+    showReceiptGstDetails?: boolean;
+    showReceiptCustomerInfo?: boolean;
+    showReceiptCashierInfo?: boolean;
     showReceiptQrCode: boolean;
   }) => {
     const res = await apiRequest<{ restaurant: Restaurant }>('/printers/settings', {

@@ -58,7 +58,9 @@ export const restaurants = pgTable(
     maxDiscountPercentBps: integer('max_discount_percent_bps').default(2500).notNull(),
     roundToNearestRupee: boolean('round_to_nearest_rupee').default(false).notNull(),
     receiptFooter: text('receipt_footer').default('Thank you for visiting!').notNull(),
-    receiptPaperWidth: text('receipt_paper_width').default('80mm').notNull(), // 58mm | 80mm
+    receiptHeaderText: text('receipt_header_text').default('').notNull(),
+    receiptPaperWidth: text('receipt_paper_width').default('80mm').notNull(), // 58mm | 80mm | CUSTOM
+    receiptCustomWidthMm: integer('receipt_custom_width_mm').default(80).notNull(),
     receiptMarginMm: integer('receipt_margin_mm').default(2).notNull(),
     receiptAlignment: text('receipt_alignment').default('CENTER').notNull(), // LEFT | CENTER
     printerRoute: text('printer_route').default('BROWSER').notNull(), // BROWSER | EDGE_HUB
@@ -72,6 +74,9 @@ export const restaurants = pgTable(
     showReceiptAddress: boolean('show_receipt_address').default(true).notNull(),
     showReceiptInvoiceNumber: boolean('show_receipt_invoice_number').default(true).notNull(),
     showReceiptPaymentDetails: boolean('show_receipt_payment_details').default(true).notNull(),
+    showReceiptGstDetails: boolean('show_receipt_gst_details').default(true).notNull(),
+    showReceiptCustomerInfo: boolean('show_receipt_customer_info').default(true).notNull(),
+    showReceiptCashierInfo: boolean('show_receipt_cashier_info').default(true).notNull(),
     showReceiptQrCode: boolean('show_receipt_qr_code').default(false).notNull(),
     kotTemplateConfig: jsonb('kot_template_config')
       .$type<{

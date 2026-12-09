@@ -24,7 +24,9 @@ import {
   createBridgeSchema,
   createPrinterSchema,
   isSafeLocalPrinterHost,
+  updateFullPrinterSettingsSchema,
 } from '../server/lib/validators.js';
+import { resolveReceiptPaperMm } from '../src/lib/print-engine.js';
 
 describe('Printer compatibility registry & ESC/POS abstraction', () => {
   it('lists all required Indian-market brands as unverified compatibility candidates', () => {
@@ -390,5 +392,73 @@ describe('Deterministic print routing & KOT ESC/POS compilation', () => {
     );
     expect(cliSource).toContain('Access-Control-Allow-Private-Network');
     expect(cliSource).toContain('kanakpos');
+  });
+});
+
+describe('Browser-based receipt printing (window.print, Custom paper sizes & CSS @media print)', () => {
+  it('resolves 58mm, 80mm, and clamped custom paper widths accurately', () => {
+    expect(resolveReceiptPaperMm('58mm')).toBe(58);
+    expect(resolveReceiptPaperMm('80mm')).toBe(80);
+    expect(resolveReceiptPaperMm('CUSTOM', 72)).toBe(72);
+    expect(resolveReceiptPaperMm('CUSTOM', 25)).toBe(40);
+    expect(resolveReceiptPaperMm('CUSTOM', 200)).toBe(120);
+  });
+
+  it('validates custom paper width and customer/cashier/GST receipt visibility settings', () => {
+    const validCustom = updateFullPrinterSettingsSchema.safeParse({
+      receiptPaperWidth: 'CUSTOM',
+      receiptCustomWidthMm: 72,
+      receiptMarginMm: 2,
+      receiptAlignment: 'CENTER',
+      printerRoute: 'BROWSER',
+      printerName: 'OS Print Dialog',
+      receiptHeaderText: 'Authentic Kitchen',
+      receiptFooter: 'Thank you!',
+      autoPrintAfterBilling: false,
+      printCopies: 1,
+      enableCutCommand: true,
+      showReceiptLogo: true,
+      showReceiptAddress: true,
+      showReceiptInvoiceNumber: true,
+      showReceiptPaymentDetails: true,
+      showReceiptGstDetails: false,
+      showReceiptCustomerInfo: false,
+      showReceiptCashierInfo: true,
+      showReceiptQrCode: false,
+    });
+    expect(validCustom.success).toBe(true);
+    if (validCustom.success) {
+      expect(validCustom.data.receiptPaperWidth).toBe('CUSTOM');
+      expect(validCustom.data.receiptCustomWidthMm).toBe(72);
+      expect(validCustom.data.showReceiptGstDetails).toBe(false);
+      expect(validCustom.data.showReceiptCustomerInfo).toBe(false);
+    }
+
+    const outOfRange = updateFullPrinterSettingsSchema.safeParse({
+      receiptPaperWidth: 'CUSTOM',
+      receiptCustomWidthMm: 150,
+      receiptMarginMm: 2,
+      receiptAlignment: 'CENTER',
+      printerRoute: 'BROWSER',
+      printerName: 'OS Print Dialog',
+      receiptFooter: 'Thanks',
+    });
+    expect(outOfRange.success).toBe(false);
+  });
+
+  it('provides a dedicated @media print stylesheet supporting 58mm, 80mm, custom widths, and page-break protection', () => {
+    const css = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/styles/thermal-print.css'),
+      'utf8'
+    );
+    expect(css).toContain('@media print');
+    expect(css).toContain('@page');
+    expect(css).toContain('#app-root-shell');
+    expect(css).toContain('#receipt-print-portal');
+    expect(css).toContain('.receipt-paper-58');
+    expect(css).toContain('.receipt-paper-80');
+    expect(css).toContain('.receipt-paper-custom');
+    expect(css).toContain('.receipt-item-row');
+    expect(css).toContain('break-inside: avoid');
   });
 });

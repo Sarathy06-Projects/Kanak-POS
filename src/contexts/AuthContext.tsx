@@ -1,3 +1,4 @@
+import type { CSSProperties, ReactNode } from 'react';
 import {
   createContext,
   useCallback,
@@ -5,7 +6,6 @@ import {
   useEffect,
   useMemo,
   useState,
-  type ReactNode,
 } from 'react';
 import { ApiError, api, getStoredTenantId, setStoredTenantId } from '../lib/api';
 import {
@@ -59,6 +59,7 @@ interface AuthContextValue {
     options?: {
       printer?: RestaurantPrinter | null;
       forceBrowserFallback?: boolean;
+      skipJobPersistence?: boolean;
     }
   ) => Promise<PrintExecutionResult>;
 }
@@ -220,12 +221,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       options?: {
         printer?: RestaurantPrinter | null;
         forceBrowserFallback?: boolean;
+        skipJobPersistence?: boolean;
       }
     ): Promise<PrintExecutionResult> => {
       let targetPrinter = options?.printer ?? null;
       let routeForceBrowserFallback = Boolean(options?.forceBrowserFallback);
+      const skipJobPersistence = Boolean(options?.skipJobPersistence);
 
-      if (!targetPrinter && !routeForceBrowserFallback) {
+      if (!targetPrinter && !routeForceBrowserFallback && !skipJobPersistence) {
         try {
           const overview = await api.getPrintersOverview();
           const routingCfg = normalizePrintRoutingConfig(
@@ -280,6 +283,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         jobType,
         targetPrinter,
         forceBrowserFallback: routeForceBrowserFallback,
+        skipJobPersistence,
         onRenderBrowserDoc: (renderedDoc) => setPrintDoc(renderedDoc),
       });
 
@@ -353,10 +357,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }).map((_, copyIdx) => (
             <div
               key={copyIdx}
+              style={
+                printDoc.restaurant.receiptPaperWidth === 'CUSTOM'
+                  ? ({
+                      '--receipt-custom-width-mm': String(
+                        Math.max(40, Math.min(120, printDoc.restaurant.receiptCustomWidthMm ?? 80))
+                      ),
+                    } as CSSProperties)
+                  : undefined
+              }
               className={`thermal-print-copy ${
                 printDoc.restaurant.receiptPaperWidth === '58mm'
                   ? 'print-width-58'
-                  : 'print-width-80'
+                  : printDoc.restaurant.receiptPaperWidth === 'CUSTOM'
+                    ? 'print-width-custom'
+                    : 'print-width-80'
               }`}
             >
               <ReceiptTemplate
