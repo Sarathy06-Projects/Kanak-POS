@@ -19,7 +19,7 @@ import type {
 import { AppleSegmented, AppleSwitch } from '../../components/AppleControls';
 import { ReceiptTemplate } from '../../components/ReceiptTemplate';
 import { PrinterCenterLayout } from '../../components/printer/PrinterCenterLayout';
-import { ThermalPaperPreview } from '../../components/virtual-printer/ThermalPaperPreview';
+import { ThermalPaperPreview } from '../../components/printer/ThermalPaperPreview';
 
 type TemplateMode = 'RECEIPT' | 'KOT';
 
