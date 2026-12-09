@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { computeSubscriptionQuote, KANAK_PLANS } from '../server/lib/pricing';
 import {
   computeRazorpayPaymentSignature,
   getRazorpayCredentials,
@@ -196,5 +197,26 @@ describe('Razorpay payment helpers & validation', () => {
     expect(
       parseRazorpayApiError({ statusCode: 500, error: { description: 'Upstream error' } }).status
     ).toBe(500);
+  });
+
+  it('computes ₹499 Basic and ₹999 Growth monthly and yearly subscription quotes accurately', () => {
+    expect(KANAK_PLANS.BASIC.monthlyPricePaise).toBe(49900);
+    expect(KANAK_PLANS.BASIC.yearlyPricePaise).toBe(499000);
+    expect(KANAK_PLANS.GROWTH.monthlyPricePaise).toBe(99900);
+    expect(KANAK_PLANS.GROWTH.yearlyPricePaise).toBe(999000);
+
+    const basicMonthly = computeSubscriptionQuote('BASIC', 'MONTHLY');
+    expect(basicMonthly.totalPayablePaise).toBe(49900);
+
+    const basicYearly = computeSubscriptionQuote('BASIC', 'YEARLY');
+    expect(basicYearly.totalPayablePaise).toBe(499000);
+    expect(basicYearly.yearlySavingsPaise).toBe(99800);
+
+    const growthMonthly = computeSubscriptionQuote('GROWTH', 'MONTHLY');
+    expect(growthMonthly.totalPayablePaise).toBe(99900);
+
+    const growthYearly = computeSubscriptionQuote('GROWTH', 'YEARLY');
+    expect(growthYearly.totalPayablePaise).toBe(999000);
+    expect(growthYearly.yearlySavingsPaise).toBe(199800);
   });
 });

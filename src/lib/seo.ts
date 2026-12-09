@@ -43,9 +43,9 @@ export const FAQ_ITEMS = [
       'Each restaurant can connect its own WhatsApp Business Account via Meta Embedded Signup to dispatch approved receipt templates with a secure digital bill link. Counter billing and thermal printing remain fast even when WhatsApp is disconnected.',
   },
   {
-    question: 'Are KANAK POS subscription prices inclusive of GST?',
+    question: 'Are KANAK POS subscription prices transparent?',
     answer:
-      'No. Listed prices—Kanak Basic at ₹399/month (₹3,990/year) and Kanak Growth at ₹599/month (₹5,990/year)—are exclusive of GST. Applicable 18% GST is calculated and shown clearly before Razorpay checkout.',
+      'Yes. Kanak Basic is ₹499/month (₹4,990/year) and Kanak Growth is ₹999/month (₹9,990/year), shown transparently before Razorpay checkout with zero hidden onboarding charges.',
   },
   {
     question: 'Can cashiers create bills without editing menu prices or cancelling bills?',
@@ -93,30 +93,30 @@ export const SOFTWARE_SCHEMA = {
     {
       '@type': 'Offer',
       name: 'Kanak Basic (Monthly)',
-      price: '399',
+      price: '499',
       priceCurrency: 'INR',
-      description: 'Monthly subscription excluding 18% GST.',
+      description: 'Monthly subscription for counter billing and menu management.',
     },
     {
       '@type': 'Offer',
       name: 'Kanak Basic (Yearly)',
-      price: '3990',
+      price: '4990',
       priceCurrency: 'INR',
-      description: 'Annual subscription excluding 18% GST (2 months free).',
+      description: 'Annual subscription (2 months free).',
     },
     {
       '@type': 'Offer',
       name: 'Kanak Growth (Monthly)',
-      price: '599',
+      price: '999',
       priceCurrency: 'INR',
-      description: 'Monthly subscription excluding 18% GST.',
+      description: 'Monthly subscription with customer history, advanced reports, and priority support.',
     },
     {
       '@type': 'Offer',
       name: 'Kanak Growth (Yearly)',
-      price: '5990',
+      price: '9990',
       priceCurrency: 'INR',
-      description: 'Annual subscription excluding 18% GST (2 months free).',
+      description: 'Annual subscription (2 months free).',
     },
   ],
 };
@@ -181,7 +181,7 @@ export const STATIC_ROUTE_SEO: Record<string, RouteSeoMeta> = {
     path: '/',
     title: 'KANAK POS — Simple Restaurant Billing Software for Indian Restaurants',
     description:
-      'Manage your restaurant menu, create bills in seconds, calculate GST accurately, and print 58mm/80mm customer receipts with KANAK POS. Starting at ₹399/month.',
+      'Manage your restaurant menu, create bills in seconds, calculate GST accurately, and print 58mm/80mm customer receipts with KANAK POS. Starting at ₹499/month.',
     keywords:
       'restaurant billing software India, restaurant billing software, simple restaurant billing software, GST billing software for restaurants, KANAK POS',
     jsonLd: [ORG_SCHEMA, WEBSITE_SCHEMA, SOFTWARE_SCHEMA, FAQ_SCHEMA],
@@ -191,7 +191,7 @@ export const STATIC_ROUTE_SEO: Record<string, RouteSeoMeta> = {
     breadcrumbLabel: 'Restaurant Billing Software India',
     title: 'Restaurant Billing Software India — Fast GST Billing & Receipts | KANAK POS',
     description:
-      'Purpose-built restaurant billing software for India. Run counter billing on laptop, desktop, or tablet with CGST/SGST clarity, 58mm/80mm printing, and plans from ₹399/mo.',
+      'Purpose-built restaurant billing software for India. Run counter billing on laptop, desktop, or tablet with CGST/SGST clarity, 58mm/80mm printing, and plans from ₹499/mo.',
     keywords:
       'restaurant billing software India, affordable restaurant billing software in India, hotel billing software India, GST restaurant billing app',
     jsonLd: [ORG_SCHEMA, SOFTWARE_SCHEMA],
@@ -221,7 +221,7 @@ export const STATIC_ROUTE_SEO: Record<string, RouteSeoMeta> = {
     breadcrumbLabel: 'Small Restaurant Billing Software',
     title: 'Best Billing Software for Small Restaurants & Food Stalls in India | KANAK POS',
     description:
-      'Affordable billing software for small restaurants, dhabas, tiffin centres, cloud kitchens, and family restaurants starting at ₹399/month. Zero hardware lock-in.',
+      'Affordable billing software for small restaurants, dhabas, tiffin centres, cloud kitchens, and family restaurants starting at ₹499/month. Zero hardware lock-in.',
     keywords:
       'best billing software for small restaurants, affordable restaurant billing software in India, small hotel billing app, dhaba food stall billing software',
     jsonLd: [ORG_SCHEMA, SOFTWARE_SCHEMA],
@@ -259,9 +259,9 @@ export const STATIC_ROUTE_SEO: Record<string, RouteSeoMeta> = {
   '/pricing': {
     path: '/pricing',
     breadcrumbLabel: 'Pricing',
-    title: 'Restaurant Billing Software Price in India — Plans from ₹399/mo | KANAK POS',
+    title: 'Restaurant Billing Software Price in India — Plans from ₹499/mo | KANAK POS',
     description:
-      'Transparent INR pricing for Indian restaurants. Kanak Basic at ₹399/month (₹3,990/year) and Kanak Growth at ₹599/month (₹5,990/year), excluding 18% GST.',
+      'Transparent INR pricing for Indian restaurants. Kanak Basic at ₹499/month (₹4,990/year) and Kanak Growth at ₹999/month (₹9,990/year).',
     keywords:
       'restaurant billing software cost in India, restaurant billing software price in India, Kanak Basic, Kanak Growth',
     jsonLd: [ORG_SCHEMA, SOFTWARE_SCHEMA, FAQ_SCHEMA],

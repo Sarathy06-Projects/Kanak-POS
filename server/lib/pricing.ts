@@ -33,9 +33,9 @@ export const KANAK_PLANS: Record<PlanCode, PlanDefinition> = {
     code: 'BASIC',
     name: 'Kanak Basic',
     badge: 'Recommended starting plan',
-    monthlyPricePaise: 39900, // ₹399/month
-    yearlyPricePaise: 399000, // ₹3,990/year (10 months, 2 months free)
-    yearlySavingsPaise: 79800, // ₹798/year saved
+    monthlyPricePaise: 49900, // ₹499/month
+    yearlyPricePaise: 499000, // ₹4,990/year (10 months, 2 months free)
+    yearlySavingsPaise: 99800, // ₹998/year saved
     whatsappReceiptsMonthlyLimit: 300,
     features: [
       'Unlimited bill creation',
@@ -49,9 +49,9 @@ export const KANAK_PLANS: Record<PlanCode, PlanDefinition> = {
   GROWTH: {
     code: 'GROWTH',
     name: 'Kanak Growth',
-    monthlyPricePaise: 59900, // ₹599/month
-    yearlyPricePaise: 599000, // ₹5,990/year (10 months, 2 months free)
-    yearlySavingsPaise: 119800, // ₹1,198/year saved
+    monthlyPricePaise: 99900, // ₹999/month
+    yearlyPricePaise: 999000, // ₹9,990/year (10 months, 2 months free)
+    yearlySavingsPaise: 199800, // ₹1,998/year saved
     whatsappReceiptsMonthlyLimit: 1000,
     features: [
       'Everything in Basic',

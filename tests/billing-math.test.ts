@@ -92,34 +92,34 @@ describe('billing-math decimal-safe currency engine', () => {
   });
 
   it('uses listed Kanak POS subscription prices with no GST and 2-month yearly savings', () => {
-    expect(KANAK_PLANS.BASIC.monthlyPricePaise * 12 - KANAK_PLANS.BASIC.yearlyPricePaise).toBe(79800);
-    expect(KANAK_PLANS.GROWTH.monthlyPricePaise * 12 - KANAK_PLANS.GROWTH.yearlyPricePaise).toBe(119800);
+    expect(KANAK_PLANS.BASIC.monthlyPricePaise * 12 - KANAK_PLANS.BASIC.yearlyPricePaise).toBe(99800);
+    expect(KANAK_PLANS.GROWTH.monthlyPricePaise * 12 - KANAK_PLANS.GROWTH.yearlyPricePaise).toBe(199800);
 
     const basicMonthly = computeSubscriptionQuote('BASIC', 'MONTHLY');
-    expect(basicMonthly.basePricePaise).toBe(39900);
+    expect(basicMonthly.basePricePaise).toBe(49900);
     expect(basicMonthly.gstRateBps).toBe(0);
     expect(basicMonthly.gstPaise).toBe(0);
-    expect(basicMonthly.totalPayablePaise).toBe(39900);
+    expect(basicMonthly.totalPayablePaise).toBe(49900);
 
     const basicYearly = computeSubscriptionQuote('BASIC', 'YEARLY');
-    expect(basicYearly.basePricePaise).toBe(399000);
+    expect(basicYearly.basePricePaise).toBe(499000);
     expect(basicYearly.gstRateBps).toBe(0);
     expect(basicYearly.gstPaise).toBe(0);
-    expect(basicYearly.totalPayablePaise).toBe(399000);
-    expect(basicYearly.yearlySavingsPaise).toBe(79800);
+    expect(basicYearly.totalPayablePaise).toBe(499000);
+    expect(basicYearly.yearlySavingsPaise).toBe(99800);
 
     const growthMonthly = computeSubscriptionQuote('GROWTH', 'MONTHLY');
-    expect(growthMonthly.basePricePaise).toBe(59900);
+    expect(growthMonthly.basePricePaise).toBe(99900);
     expect(growthMonthly.gstRateBps).toBe(0);
     expect(growthMonthly.gstPaise).toBe(0);
-    expect(growthMonthly.totalPayablePaise).toBe(59900);
+    expect(growthMonthly.totalPayablePaise).toBe(99900);
 
     const growthYearly = computeSubscriptionQuote('GROWTH', 'YEARLY');
-    expect(growthYearly.basePricePaise).toBe(599000);
+    expect(growthYearly.basePricePaise).toBe(999000);
     expect(growthYearly.gstRateBps).toBe(0);
     expect(growthYearly.gstPaise).toBe(0);
-    expect(growthYearly.totalPayablePaise).toBe(599000);
-    expect(growthYearly.yearlySavingsPaise).toBe(119800);
+    expect(growthYearly.totalPayablePaise).toBe(999000);
+    expect(growthYearly.yearlySavingsPaise).toBe(199800);
   });
 
   it('computes IGST for inter-state supplies', () => {

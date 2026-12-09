@@ -61,7 +61,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
       {
         heading: '4. Demand transparent INR pricing',
         paragraphs: [
-          'Before committing to an annual contract, clarify onboarding charges, renewal rates, 18% GST additions, and add-on fees. Simple plans like KANAK POS Basic (₹399/month or ₹3,990/year + GST) keep core billing predictable for growing food businesses.',
+          'Before committing to an annual contract, clarify onboarding charges, renewal rates, and add-on fees. Simple plans like KANAK POS Basic (₹499/month or ₹4,990/year) keep core billing predictable for growing food businesses.',
         ],
       },
     ],
@@ -197,7 +197,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
     title: 'Restaurant Billing Software Price in India: What You Should Expect to Pay in 2026',
     metaTitle: 'Restaurant Billing Software Price in India (2026 Breakdown) | KANAK POS',
     metaDescription:
-      'Understand typical Indian restaurant POS pricing models: hidden add-on fees vs transparent monthly/yearly SaaS plans starting at ₹399/month + GST.',
+      'Understand typical Indian restaurant POS pricing models: hidden add-on fees vs transparent monthly/yearly SaaS plans starting at ₹499/month.',
     keywords:
       'restaurant billing software price in India, restaurant billing software cost in India, affordable restaurant billing software in India',
     targetKeyword: 'restaurant billing software price in India',
@@ -217,7 +217,7 @@ export const BLOG_POSTS: readonly BlogPost[] = [
       {
         heading: 'Transparent breakdown with KANAK POS',
         paragraphs: [
-          'KANAK POS publishes straightforward pricing: Kanak Basic is ₹399/month (or ₹3,990/year with 2 months free) and Kanak Growth is ₹599/month (or ₹5,990/year), excluding 18% GST. GST is computed clearly before Razorpay checkout.',
+          'KANAK POS publishes straightforward pricing: Kanak Basic is ₹499/month (or ₹4,990/year with 2 months free) and Kanak Growth is ₹999/month (or ₹9,990/year). Total checkout pricing is shown clearly before Razorpay payment.',
         ],
       },
     ],
