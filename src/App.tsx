@@ -32,8 +32,25 @@ const HistoryPage = lazy(() =>
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
-const PrinterSettingsPage = lazy(() =>
-  import('./pages/PrinterSettingsPage').then((m) => ({ default: m.PrinterSettingsPage }))
+const PrinterOverviewPage = lazy(() =>
+  import('./pages/printers/PrinterOverviewPage').then((m) => ({ default: m.PrinterOverviewPage }))
+);
+const PrinterInventoryPage = lazy(() =>
+  import('./pages/printers/PrinterInventoryPage').then((m) => ({ default: m.PrinterInventoryPage }))
+);
+const PrinterDetailPage = lazy(() =>
+  import('./pages/printers/PrinterDetailPage').then((m) => ({ default: m.PrinterDetailPage }))
+);
+const PrintRoutingPage = lazy(() =>
+  import('./pages/printers/PrintRoutingPage').then((m) => ({ default: m.PrintRoutingPage }))
+);
+const ReceiptKotTemplatesPage = lazy(() =>
+  import('./pages/printers/ReceiptKotTemplatesPage').then((m) => ({
+    default: m.ReceiptKotTemplatesPage,
+  }))
+);
+const PrintActivityPage = lazy(() =>
+  import('./pages/printers/PrintActivityPage').then((m) => ({ default: m.PrintActivityPage }))
 );
 const RestaurantSettingsPage = lazy(() =>
   import('./pages/RestaurantSettingsPage').then((m) => ({ default: m.RestaurantSettingsPage }))
@@ -512,7 +529,57 @@ function AppRoutes() {
             element={
               <WorkspaceAuthGate>
                 <Layout>
-                  {isOwner ? <PrinterSettingsPage /> : <Navigate to="/billing" replace />}
+                  <PrinterOverviewPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer/devices"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <PrinterInventoryPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer/devices/:printerId"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <PrinterDetailPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer/routing"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <PrintRoutingPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer/templates"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <ReceiptKotTemplatesPage />
+                </Layout>
+              </WorkspaceAuthGate>
+            }
+          />
+          <Route
+            path="/printer/activity"
+            element={
+              <WorkspaceAuthGate>
+                <Layout>
+                  <PrintActivityPage />
                 </Layout>
               </WorkspaceAuthGate>
             }

@@ -11,6 +11,7 @@ import type {
   Category,
   DashboardData,
   GstType,
+  KotTemplateConfigClient,
   MeResponse,
   MenuItem,
   OrderType,
@@ -18,16 +19,32 @@ import type {
   PaymentMethod,
   PaymentSplit,
   PlanCode,
+  PrintBridge,
+  PrinterCapabilitiesConfig,
+  PrinterConnectionConfig,
+  PrinterConnectionStatus,
+  PrinterDetailResponse,
+  PrinterOverviewResponse,
   PrinterRoute,
   PrintJob,
+  PrintJobDetailResponse,
+  PrintRoutingConfigClient,
   PublicDigitalReceipt,
   ReceiptAlignment,
   ReportsSummaryResponse,
   Restaurant,
+  RestaurantPrinter,
   RestaurantTable,
   TaxMode,
   TenantMember,
   TenantSubscription,
+  VirtualConnectionType,
+  VirtualPrinterJobRecord,
+  VirtualPrinterProfileType,
+  VirtualPrinterRecord,
+  VirtualPrinterSettingsRecord,
+  VirtualPrinterWorkspaceResponse,
+  VirtualPrintJobStatus,
   WhatsappAccountSummary,
   WhatsappActiveNumber,
   WhatsappMessageRecord,
@@ -516,24 +533,67 @@ export const api = {
 
   peekPrintJobs: () => peekTenantCache<{ printJobs: PrintJob[] }>(getStoredTenantId(), 'prints'),
 
-  listPrintJobs: (forceRefresh = false) =>
-    fetchWithTenantCache(
-      getStoredTenantId(),
-      'prints',
-      60_000,
-      () => apiRequest<{ printJobs: PrintJob[] }>('/prints'),
-      forceRefresh
-    ),
+  listPrintJobs: (
+    forceRefresh = false,
+    filters?: { status?: string; purpose?: string; printerId?: string; from?: string; to?: string }
+  ) => {
+    const hasFilters = Boolean(
+      (filters?.status && filters.status !== 'ALL') ||
+        (filters?.purpose && filters.purpose !== 'ALL') ||
+        filters?.printerId ||
+        filters?.from ||
+        filters?.to
+    );
+    if (!hasFilters) {
+      return fetchWithTenantCache(
+        getStoredTenantId(),
+        'prints',
+        60_000,
+        () => apiRequest<{ printJobs: PrintJob[] }>('/prints'),
+        forceRefresh
+      );
+    }
+    const qs = new URLSearchParams();
+    if (filters?.status) qs.set('status', filters.status);
+    if (filters?.purpose) qs.set('purpose', filters.purpose);
+    if (filters?.printerId) qs.set('printerId', filters.printerId);
+    if (filters?.from) qs.set('from', filters.from);
+    if (filters?.to) qs.set('to', filters.to);
+    return apiRequest<{ printJobs: PrintJob[] }>(`/prints?${qs.toString()}`);
+  },
+
+  getPrintJobDetail: (id: string) => apiRequest<PrintJobDetailResponse>(`/prints/${id}`),
+
+  cancelPrintJob: async (id: string) => {
+    const res = await apiRequest<{ printJob: PrintJob }>(`/prints/${id}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'prints', 'dashboard');
+    return res;
+  },
 
   recordPrintJob: async (data: {
     billId?: string | null;
+    printerId?: string | null;
+    printPurpose?:
+      | 'RECEIPT'
+      | 'KITCHEN'
+      | 'KOT'
+      | 'BAR'
+      | 'COUNTER'
+      | 'PACKING'
+      | 'BACKUP'
+      | 'TEST';
+    protocol?: 'ESC_POS' | 'STAR_PRNT' | 'WINDOWS_DRIVER' | 'BROWSER';
     jobType: 'INITIAL' | 'REPRINT' | 'TEST';
     printerRoute: PrinterRoute;
     paperWidth: PaperWidth;
-    status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED';
+    status: 'PENDING' | 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED' | 'UNKNOWN';
+    idempotencyKey?: string | null;
     errorDetails?: string | null;
   }) => {
-    const res = await apiRequest<{ printJob: PrintJob }>('/prints', {
+    const res = await apiRequest<{ printJob: PrintJob; idempotentReplay?: boolean }>('/prints', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -543,7 +603,7 @@ export const api = {
 
   updatePrintJobStatus: async (
     id: string,
-    status: 'SENT' | 'PRINTED' | 'FAILED',
+    status: 'PENDING' | 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED' | 'UNKNOWN',
     errorDetails?: string
   ) => {
     const res = await apiRequest<{ printJob: PrintJob }>(`/prints/${id}`, {
@@ -553,6 +613,182 @@ export const api = {
     invalidateTenantCache(getStoredTenantId(), 'prints', 'dashboard');
     return res;
   },
+
+  retryPrintJob: async (id: string) => {
+    const res = await apiRequest<{ printJob: PrintJob }>(`/prints/${id}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'prints', 'dashboard');
+    return res;
+  },
+
+  getPrintersOverview: () => apiRequest<PrinterOverviewResponse>('/printers/overview'),
+
+  getPrinterDetail: (id: string) => apiRequest<PrinterDetailResponse>(`/printers/${id}`),
+
+  getPrintRouting: () =>
+    apiRequest<{
+      routingConfig: PrintRoutingConfigClient;
+      categories: Category[];
+      printers: RestaurantPrinter[];
+    }>('/printers/routing'),
+
+  savePrintRouting: async (data: {
+    routingConfig: PrintRoutingConfigClient;
+    categoryAssignments?: Array<{ categoryId: string; printerId: string | null }>;
+  }) => {
+    const res = await apiRequest<{
+      routingConfig: PrintRoutingConfigClient;
+      categories: Category[];
+    }>('/printers/routing', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'menu', 'dashboard');
+    return res;
+  },
+
+  saveKotTemplate: async (data: KotTemplateConfigClient) => {
+    const res = await apiRequest<{ kotTemplateConfig: KotTemplateConfigClient; restaurant: Restaurant }>(
+      '/printers/kot-template',
+      {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }
+    );
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  createPrinter: async (data: {
+    name: string;
+    manufacturer: string;
+    model: string;
+    modelMatchType: 'LISTED' | 'UNLISTED' | 'UNKNOWN';
+    connectionType: 'USB' | 'BLUETOOTH' | 'LAN' | 'WIFI' | 'SERIAL' | 'WINDOWS_DRIVER' | 'BROWSER';
+    protocol: 'ESC_POS' | 'STAR_PRNT' | 'WINDOWS_DRIVER' | 'BROWSER';
+    paperWidth: PaperWidth;
+    location?: string;
+    assignedRole: 'RECEIPT' | 'KITCHEN' | 'BAR' | 'COUNTER' | 'PACKING' | 'BACKUP';
+    assignedPurposes?: Array<'RECEIPT' | 'KITCHEN' | 'BAR' | 'COUNTER' | 'PACKING' | 'BACKUP'>;
+    isDefault?: boolean;
+    backupPrinterId?: string | null;
+    connectionConfig: PrinterConnectionConfig;
+    capabilities?: PrinterCapabilitiesConfig;
+    secretCredential?: string;
+  }) => {
+    const res = await apiRequest<{ printer: RestaurantPrinter }>('/printers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  updatePrinter: async (id: string, data: Record<string, unknown>) => {
+    const res = await apiRequest<{ printer: RestaurantPrinter }>(`/printers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  setDefaultPrinter: async (id: string) => {
+    const res = await apiRequest<{ printer: RestaurantPrinter }>(`/printers/${id}/set-default`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  updatePrinterConnectionStatus: async (
+    id: string,
+    data: {
+      connectionStatus: PrinterConnectionStatus;
+      lastError?: string | null;
+      verifiedBy: 'BRIDGE_PROBE' | 'TEST_PRINT' | 'BROWSER_GRANT' | 'MANUAL_DISCONNECT';
+    }
+  ) => {
+    return apiRequest<{ printer: RestaurantPrinter }>(`/printers/${id}/connection-status`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  runPrinterTestPrint: async (id: string) => {
+    const res = await apiRequest<{
+      job: PrintJob;
+      printer: RestaurantPrinter;
+      compiled: unknown;
+    }>(`/printers/${id}/test-print`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'prints');
+    return res;
+  },
+
+  deletePrinter: async (id: string) => {
+    const res = await apiRequest<{ deleted: RestaurantPrinter }>(`/printers/${id}`, {
+      method: 'DELETE',
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  updateFullPrinterSettings: async (data: {
+    receiptPaperWidth: PaperWidth;
+    receiptMarginMm: number;
+    receiptAlignment: ReceiptAlignment;
+    printerRoute: PrinterRoute;
+    printerName: string;
+    receiptFooter: string;
+    defaultReceiptPrinterId?: string | null;
+    defaultKitchenPrinterId?: string | null;
+    autoPrintAfterBilling: boolean;
+    printCopies: number;
+    enableCutCommand: boolean;
+    showReceiptLogo: boolean;
+    showReceiptAddress: boolean;
+    showReceiptInvoiceNumber: boolean;
+    showReceiptPaymentDetails: boolean;
+    showReceiptQrCode: boolean;
+  }) => {
+    const res = await apiRequest<{ restaurant: Restaurant }>('/printers/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+    invalidateTenantCache(getStoredTenantId(), 'profile', 'dashboard');
+    return res;
+  },
+
+  listPrintBridges: () => apiRequest<{ bridges: PrintBridge[] }>('/print-bridges'),
+
+  createPrintBridge: (data: { name: string; platform: 'WINDOWS' | 'MACOS' | 'LINUX'; localEndpoint?: string }) =>
+    apiRequest<{ bridge: PrintBridge; pairingCode: string; expiresAt: string }>('/print-bridges', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  rotateBridgePairing: (id: string) =>
+    apiRequest<{ bridge: PrintBridge; pairingCode: string; expiresAt: string }>(
+      `/print-bridges/${id}/rotate-pairing`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
+
+  revokePrintBridge: (id: string) =>
+    apiRequest<{ bridge: PrintBridge }>(`/print-bridges/${id}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  deletePrintBridge: (id: string) =>
+    apiRequest<{ deleted: PrintBridge }>(`/print-bridges/${id}`, {
+      method: 'DELETE',
+    }),
 
   peekSubscription: () =>
     peekTenantCache<{
@@ -729,6 +965,101 @@ export const api = {
       latestStatus: WhatsappMessageStatus | null;
       receiptUrl: string | null;
     }>(`/bills/${billId}/message-status`),
+
+  getVirtualPrinterWorkspace: () =>
+    apiRequest<VirtualPrinterWorkspaceResponse>('/virtual-printers/workspace'),
+
+  createVirtualPrinter: (data: {
+    name: string;
+    profile: VirtualPrinterProfileType;
+    paperWidth: PaperWidth;
+    printableWidthMm?: number;
+    columnsPerLine?: number;
+    connectionType: VirtualConnectionType;
+    isEnabled?: boolean;
+  }) =>
+    apiRequest<{ printer: VirtualPrinterRecord }>('/virtual-printers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+
+  updateVirtualPrinter: (
+    id: string,
+    data: {
+      name?: string;
+      profile?: VirtualPrinterProfileType;
+      paperWidth?: PaperWidth;
+      printableWidthMm?: number;
+      columnsPerLine?: number;
+      connectionType?: VirtualConnectionType;
+      isEnabled?: boolean;
+    }
+  ) =>
+    apiRequest<{ printer: VirtualPrinterRecord }>(`/virtual-printers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  deleteVirtualPrinter: (id: string) =>
+    apiRequest<{ deletedId: string }>(`/virtual-printers/${id}`, {
+      method: 'DELETE',
+    }),
+
+  updateVirtualPrinterSettings: (data: {
+    paperWidth: PaperWidth;
+    printLogo: boolean;
+    printGst: boolean;
+    printQrCode: boolean;
+    printBarcode: boolean;
+    footerText: string;
+    characterSpacing: number;
+    lineSpacing: number;
+  }) =>
+    apiRequest<{ settings: VirtualPrinterSettingsRecord }>('/virtual-printers/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+
+  createVirtualPrintJob: (data: {
+    printerId?: string | null;
+    billId?: string | null;
+    sourceType: 'EXISTING_BILL' | 'SAMPLE_BILL' | 'CUSTOM_BILL';
+    billRefLabel: string;
+    printerNameSnapshot: string;
+    paperWidth: PaperWidth;
+    connectionType: VirtualConnectionType;
+    status: VirtualPrintJobStatus;
+    jobPayload: Record<string, unknown>;
+    errorMessage?: string | null;
+    idempotencyKey?: string | null;
+  }) =>
+    apiRequest<{ job: VirtualPrinterJobRecord; idempotentReplay: boolean }>(
+      '/virtual-printers/jobs',
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    ),
+
+  updateVirtualPrintJob: (
+    id: string,
+    data: {
+      status: VirtualPrintJobStatus;
+      errorMessage?: string | null;
+      incrementRetry?: boolean;
+      jobPayload?: Record<string, unknown>;
+    }
+  ) =>
+    apiRequest<{ job: VirtualPrinterJobRecord }>(`/virtual-printers/jobs/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  clearVirtualPrintJobs: (scope: 'QUEUED' | 'ALL' = 'QUEUED') =>
+    apiRequest<{ clearedCount: number }>('/virtual-printers/jobs/clear', {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
+    }),
 };
 
 export async function fetchPublicDigitalReceipt(token: string): Promise<PublicDigitalReceipt> {

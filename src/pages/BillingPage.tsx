@@ -36,10 +36,12 @@ import type {
   PaymentMethod,
   PaymentSplit,
   ReceiptDocument,
+  RestaurantPrinter,
   RestaurantTable,
   SplitPaymentMethod,
   TaxMode,
 } from '../lib/types';
+import type { PrintExecutionResult } from '../lib/print-engine';
 import { Modal } from '../components/Modal';
 import { ReceiptTemplate } from '../components/ReceiptTemplate';
 import { AppleSegmented } from '../components/AppleControls';
@@ -344,6 +346,9 @@ export function BillingPage() {
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [finalizedReceipt, setFinalizedReceipt] = useState<ReceiptDocument | null>(null);
+  const [availablePrinters, setAvailablePrinters] = useState<RestaurantPrinter[]>([]);
+  const [selectedPrinterId, setSelectedPrinterId] = useState<string>('');
+  const [lastPrintResult, setLastPrintResult] = useState<PrintExecutionResult | null>(null);
 
   // Enhanced billing state: tables, held bills, split payments, cash change, GST type, service charge
   const [orderType, setOrderType] = useState<OrderType>('TAKEAWAY');
@@ -458,6 +463,21 @@ export function BillingPage() {
       } finally {
         if (!cancelled) setLoadingMenu(false);
       }
+
+      api
+        .getPrintersOverview()
+        .then((ov) => {
+          if (cancelled) return;
+          setAvailablePrinters(ov.printers);
+          const defId =
+            ov.overview.defaultReceiptPrinter?.id ||
+            ov.printers.find((p) => p.isDefault && p.assignedRole === 'RECEIPT')?.id ||
+            'BROWSER';
+          setSelectedPrinterId(defId);
+        })
+        .catch(() => {
+          // Optional hardware printer list; browser print fallback remains available
+        });
 
       api
         .getWhatsappStatus(Boolean(initialWaCache?.isStale))
@@ -839,6 +859,7 @@ export function BillingPage() {
           items: res.items,
         };
         setFinalizedReceipt(doc);
+        setLastPrintResult(null);
         if (!res.idempotentReplay) {
           adjustPlanUsage((prev) => ({
             ...prev,
@@ -851,8 +872,19 @@ export function BillingPage() {
             : `Bill ${res.bill.billNumber} finalized!`,
           'success'
         );
-        if (andPrint) {
-          await printReceipt(doc, 'INITIAL');
+        const shouldAutoPrint =
+          andPrint || (Boolean(restaurant?.autoPrintAfterBilling) && !res.idempotentReplay);
+        if (shouldAutoPrint) {
+          const chosenPrinter =
+            selectedPrinterId && selectedPrinterId !== 'BROWSER'
+              ? availablePrinters.find((p) => p.id === selectedPrinterId) || null
+              : null;
+          printReceipt(doc, 'INITIAL', {
+            printer: chosenPrinter,
+            forceBrowserFallback: selectedPrinterId === 'BROWSER',
+          }).then((pRes) => {
+            setLastPrintResult(pRes);
+          });
         }
         // WA-09 & WA-10: optional non-blocking background auto-send when enabled & consented
         if (waConnected && waAutoSend && customerPhone.trim() && whatsappConsent) {
@@ -1610,30 +1642,107 @@ export function BillingPage() {
               senderMaskedNumber={waMaskedNumber}
             />
 
-            <div className="flex flex-wrap justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => downloadReceiptPdf(finalizedReceipt)}
-                className="apple-btn-secondary"
+            {lastPrintResult && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  lastPrintResult.outcome === 'PRINTED'
+                    ? 'border-[#34C759]/30 bg-[#34C759]/10 text-[#17722F]'
+                    : lastPrintResult.outcome === 'QUEUED_FOR_BRIDGE' ||
+                        lastPrintResult.outcome === 'DUPLICATE_SKIPPED'
+                      ? 'border-[#0071E3]/25 bg-[#0071E3]/[0.06] text-[#0A4DA2]'
+                      : 'border-[#FF3B30]/25 bg-[#FF3B30]/[0.07] text-[#C41E15]'
+                }`}
               >
-                <Download className="h-4 w-4" />
-                Download PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => printReceipt(finalizedReceipt, 'REPRINT')}
-                className="apple-btn-secondary"
-              >
-                <Printer className="h-4 w-4" />
-                Print / Reprint
-              </button>
-              <button
-                type="button"
-                onClick={resetCartForNextBill}
-                className="apple-btn-primary"
-              >
-                Start Next Bill
-              </button>
+                <span className="font-semibold">Print Status:</span> {lastPrintResult.message}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-black/[0.06] pt-3">
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-semibold text-[#6E6E73]">Printer:</label>
+                <select
+                  value={selectedPrinterId}
+                  onChange={(e) => setSelectedPrinterId(e.target.value)}
+                  className="apple-input h-9 text-xs"
+                >
+                  <option value="BROWSER">Browser Print Dialog (Fallback)</option>
+                  {availablePrinters.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.connectionType} · {p.paperWidth})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(lastPrintResult?.outcome === 'FAILED' ||
+                  lastPrintResult?.outcome === 'UNKNOWN') &&
+                  lastPrintResult.printJobId && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (lastPrintResult.outcome === 'UNKNOWN') {
+                          const ok = window.confirm(
+                            'The previous print timed out with an unknown result. Confirm the receipt did not already print before retrying.'
+                          );
+                          if (!ok) return;
+                        }
+                        try {
+                          await api.retryPrintJob(lastPrintResult.printJobId!);
+                          const chosenPrinter =
+                            selectedPrinterId && selectedPrinterId !== 'BROWSER'
+                              ? availablePrinters.find((p) => p.id === selectedPrinterId) || null
+                              : null;
+                          const retryRes = await printReceipt(finalizedReceipt, 'REPRINT', {
+                            printer: chosenPrinter,
+                            forceBrowserFallback: selectedPrinterId === 'BROWSER',
+                          });
+                          setLastPrintResult(retryRes);
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : 'Retry failed', 'error');
+                        }
+                      }}
+                      className="apple-btn-secondary border-[#FF3B30]/30 text-[#C41E15]"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      Retry Print
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  onClick={() => downloadReceiptPdf(finalizedReceipt)}
+                  className="apple-btn-secondary"
+                >
+                  <Download className="h-4 w-4" />
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const chosenPrinter =
+                      selectedPrinterId && selectedPrinterId !== 'BROWSER'
+                        ? availablePrinters.find((p) => p.id === selectedPrinterId) || null
+                        : null;
+                    const res = await printReceipt(finalizedReceipt, 'REPRINT', {
+                      printer: chosenPrinter,
+                      forceBrowserFallback: selectedPrinterId === 'BROWSER',
+                    });
+                    setLastPrintResult(res);
+                  }}
+                  className="apple-btn-secondary"
+                >
+                  <Printer className="h-4 w-4" />
+                  Print / Reprint
+                </button>
+                <button
+                  type="button"
+                  onClick={resetCartForNextBill}
+                  className="apple-btn-primary"
+                >
+                  Start Next Bill
+                </button>
+              </div>
             </div>
           </div>
         )}

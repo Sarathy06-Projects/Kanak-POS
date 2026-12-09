@@ -1,0 +1,67 @@
+/* Dedicated Thermal Browser Print Stylesheet (58mm & 80mm roll support) */
+
+#receipt-print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #app-root-shell,
+  .no-print {
+    display: none !important;
+  }
+
+  #receipt-print-portal {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #receipt-print-portal .thermal-print-copy {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  #receipt-print-portal .thermal-print-copy + .thermal-print-copy {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  #receipt-print-portal .receipt-paper-58,
+  #receipt-print-portal .print-width-58 {
+    width: 54mm !important;
+    max-width: 58mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+
+  #receipt-print-portal .receipt-paper-80,
+  #receipt-print-portal .print-width-80 {
+    width: 76mm !important;
+    max-width: 80mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+  }
+}

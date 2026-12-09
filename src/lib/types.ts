@@ -60,6 +60,18 @@ export interface Restaurant {
   receiptAlignment: ReceiptAlignment;
   printerRoute: PrinterRoute;
   printerName: string;
+  defaultReceiptPrinterId?: string | null;
+  defaultKitchenPrinterId?: string | null;
+  autoPrintAfterBilling?: boolean;
+  printCopies?: number;
+  enableCutCommand?: boolean;
+  showReceiptLogo?: boolean;
+  showReceiptAddress?: boolean;
+  showReceiptInvoiceNumber?: boolean;
+  showReceiptPaymentDetails?: boolean;
+  showReceiptQrCode?: boolean;
+  kotTemplateConfig?: KotTemplateConfigClient;
+  printRoutingConfig?: PrintRoutingConfigClient;
   billPrefix: string;
   nextBillSeq: number;
   cashierJoinCode: string | null;
@@ -86,6 +98,7 @@ export interface Category {
   isActive: boolean;
   taxMode?: TaxMode | null;
   taxRateBps?: number | null;
+  printerId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -203,15 +216,227 @@ export interface PrintJob {
   id: string;
   restaurantId: string;
   billId: string | null;
+  billNumber?: string | null;
+  printerId?: string | null;
+  printerNameSnapshot?: string | null;
+  printPurpose?: 'RECEIPT' | 'KITCHEN' | 'KOT' | 'BAR' | 'COUNTER' | 'PACKING' | 'BACKUP' | 'TEST';
+  protocol?: 'ESC_POS' | 'STAR_PRNT' | 'WINDOWS_DRIVER' | 'BROWSER';
   jobType: 'INITIAL' | 'REPRINT' | 'TEST';
   printerRoute: PrinterRoute;
   paperWidth: PaperWidth;
-  status: 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED';
+  status: 'PENDING' | 'QUEUED' | 'SENT' | 'PRINTED' | 'FAILED' | 'UNKNOWN' | 'CANCELLED';
   attempts: number;
+  routingDecision?: Record<string, unknown> | null;
   errorDetails: string | null;
   triggeredByUserId: string;
+  acknowledgedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PrintJobAttempt {
+  id: string;
+  restaurantId: string;
+  printJobId: string;
+  printerId: string | null;
+  attemptNumber: number;
+  status: string;
+  adapter: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export type PrinterConnectionStatus =
+  | 'CONNECTED'
+  | 'DISCONNECTED'
+  | 'CONNECTING'
+  | 'ERROR'
+  | 'REQUIRES_SETUP';
+
+export interface PrinterCapabilitiesConfig {
+  characterEncoding: string;
+  supportsAlignment: boolean;
+  supportsBold: boolean;
+  supportsFontSize: boolean;
+  supportsImage: boolean;
+  supportsQrCode: boolean;
+  supportsBarcode: boolean;
+  supportsCut: boolean;
+  supportsCashDrawer: boolean;
+  supportsDensity: boolean;
+  supportsSpeed: boolean;
+}
+
+export interface PrinterConnectionConfig {
+  ipAddress?: string;
+  port?: number;
+  usbVendorId?: string;
+  usbProductId?: string;
+  usbDeviceName?: string;
+  bluetoothAddress?: string;
+  bluetoothDeviceName?: string;
+  serialPort?: string;
+  baudRate?: number;
+  windowsPrinterName?: string;
+  bridgeId?: string;
+  stationTag?: string;
+  printDensity?: number;
+  printSpeed?: number;
+  timeoutMs?: number;
+  retryLimit?: number;
+}
+
+export interface RestaurantPrinter {
+  id: string;
+  restaurantId: string;
+  name: string;
+  manufacturer: string;
+  model: string;
+  modelMatchType: 'LISTED' | 'UNLISTED' | 'UNKNOWN';
+  connectionType: 'USB' | 'BLUETOOTH' | 'LAN' | 'WIFI' | 'SERIAL' | 'WINDOWS_DRIVER' | 'BROWSER';
+  protocol: 'ESC_POS' | 'STAR_PRNT' | 'WINDOWS_DRIVER' | 'BROWSER';
+  paperWidth: PaperWidth;
+  location?: string;
+  assignedRole: 'RECEIPT' | 'KITCHEN' | 'BAR' | 'COUNTER' | 'PACKING' | 'BACKUP';
+  assignedPurposes?: Array<'RECEIPT' | 'KITCHEN' | 'BAR' | 'COUNTER' | 'PACKING' | 'BACKUP'>;
+  isDefault: boolean;
+  backupPrinterId: string | null;
+  connectionConfig: PrinterConnectionConfig;
+  capabilities: PrinterCapabilitiesConfig;
+  connectionStatus: PrinterConnectionStatus;
+  lastError: string | null;
+  lastConnectedAt: string | null;
+  lastTestPrintAt: string | null;
+  hasSecretCredential?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PrintBridge {
+  id: string;
+  restaurantId: string;
+  name: string;
+  platform: 'WINDOWS' | 'MACOS' | 'LINUX';
+  localEndpoint: string;
+  status: 'ONLINE' | 'OFFLINE' | 'PENDING_PAIRING' | 'REVOKED';
+  appVersion: string | null;
+  lastSeenAt: string | null;
+  isPaired: boolean;
+  hasActivePairingCode: boolean;
+  pairingCodeExpiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowRouteRuleClient {
+  enabled: boolean;
+  primaryPrinterId: string | null;
+  backupPrinterId: string | null;
+  extraPrinterIds: string[];
+  allowBrowserFallback?: boolean;
+}
+
+export interface PrintRoutingConfigClient {
+  receipt: WorkflowRouteRuleClient;
+  kot: WorkflowRouteRuleClient;
+  bar: WorkflowRouteRuleClient;
+  packing: WorkflowRouteRuleClient;
+}
+
+export interface KotTemplateConfigClient {
+  paperWidth: PaperWidth;
+  headerTitle: string;
+  stationLabel: string;
+  showKotNumber: boolean;
+  showOrderType: boolean;
+  showTableNumber: boolean;
+  showTimestamp: boolean;
+  showModifiers: boolean;
+  showSpecialInstructions: boolean;
+  showStationName: boolean;
+  enableCutCommand: boolean;
+  fontSize: 'NORMAL' | 'LARGE';
+  footerText: string;
+}
+
+export interface PrinterAttentionItem {
+  id: string;
+  severity: 'ERROR' | 'WARNING' | 'INFO';
+  category:
+    | 'PRINTER_DISCONNECTED'
+    | 'BRIDGE_UNAVAILABLE'
+    | 'FAILED_PRINT_JOB'
+    | 'UNASSIGNED_WORKFLOW'
+    | 'CONFIG_ERROR';
+  title: string;
+  detail: string;
+  targetPath: string;
+  targetLabel: string;
+}
+
+export interface PrinterRecentActivityItem {
+  id: string;
+  kind: 'PRINT_JOB' | 'FAILED_PRINT' | 'REPRINT' | 'CONFIG';
+  title: string;
+  subtitle: string;
+  status: string;
+  timestamp: string;
+}
+
+export interface PrinterOverviewResponse {
+  overview: {
+    totalPrinters: number;
+    connectedPrinters: number;
+    offlinePrinters?: number;
+    attentionPrinters?: number;
+    disconnectedPrinters: number;
+    jobsTodayCount?: number;
+    failedJobsCount?: number;
+    pendingJobsCount?: number;
+    defaultReceiptPrinter: RestaurantPrinter | null;
+    defaultKitchenPrinter: RestaurantPrinter | null;
+    lastSuccessfulPrint: PrintJob | null;
+    connectionStatus: 'CONNECTED' | 'DISCONNECTED' | 'REQUIRES_SETUP';
+    onlineBridgeCount: number;
+    lastBridgeHeartbeat?: string | null;
+  };
+  printers: RestaurantPrinter[];
+  bridges: PrintBridge[];
+  categories?: Category[];
+  routingConfig?: PrintRoutingConfigClient;
+  kotTemplateConfig?: KotTemplateConfigClient;
+  attentionItems?: PrinterAttentionItem[];
+  recentActivity?: PrinterRecentActivityItem[];
+  restaurant: Restaurant | null;
+}
+
+export interface PrinterDetailResponse {
+  printer: RestaurantPrinter;
+  assignedCategories: Category[];
+  recentJobs: PrintJob[];
+  attempts: PrintJobAttempt[];
+  bridge: PrintBridge | null;
+  routingConfig: PrintRoutingConfigClient;
+}
+
+export interface PrintJobDetailResponse {
+  printJob: PrintJob & {
+    billStatus?: BillStatus | null;
+    billTotalPaise?: number | null;
+    billOrderType?: OrderType | null;
+    billTableName?: string | null;
+  };
+  attempts: PrintJobAttempt[];
+  printer: {
+    id: string;
+    name: string;
+    manufacturer: string;
+    model: string;
+    connectionType: string;
+    protocol: string;
+    connectionStatus: PrinterConnectionStatus;
+  } | null;
 }
 
 export interface DashboardData {
@@ -447,5 +672,80 @@ export interface ReportsSummaryResponse {
     billCount: number;
     netSalesPaise: number;
     taxPaise: number;
+  }>;
+}
+
+export type VirtualPrinterProfileType = 'GENERIC_58MM' | 'GENERIC_80MM' | 'GENERIC_3INCH';
+export type VirtualConnectionType = 'USB' | 'BLUETOOTH' | 'NETWORK' | 'SERIAL' | 'BROWSER';
+export type VirtualPrintJobStatus =
+  | 'QUEUED'
+  | 'PROCESSING'
+  | 'PRINTED_SIMULATED'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export interface VirtualPrinterRecord {
+  id: string;
+  restaurantId: string;
+  name: string;
+  profile: VirtualPrinterProfileType;
+  paperWidth: PaperWidth;
+  printableWidthMm: number;
+  columnsPerLine: number;
+  connectionType: VirtualConnectionType;
+  isEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface VirtualPrinterSettingsRecord {
+  id: string;
+  restaurantId: string;
+  paperWidth: PaperWidth;
+  printLogo: boolean;
+  printGst: boolean;
+  printQrCode: boolean;
+  printBarcode: boolean;
+  footerText: string;
+  characterSpacing: number;
+  lineSpacing: number;
+  updatedAt: string;
+}
+
+export interface VirtualPrinterJobRecord {
+  id: string;
+  restaurantId: string;
+  printerId: string | null;
+  billId: string | null;
+  isSimulated: boolean;
+  sourceType: 'EXISTING_BILL' | 'SAMPLE_BILL' | 'CUSTOM_BILL';
+  billRefLabel: string;
+  printerNameSnapshot: string;
+  paperWidth: PaperWidth;
+  connectionType: VirtualConnectionType;
+  status: VirtualPrintJobStatus;
+  jobPayload: Record<string, unknown>;
+  errorMessage: string | null;
+  retryCount: number;
+  idempotencyKey: string | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export interface VirtualPrinterWorkspaceResponse {
+  printers: VirtualPrinterRecord[];
+  settings: VirtualPrinterSettingsRecord;
+  jobs: VirtualPrinterJobRecord[];
+  recentBills: Array<{
+    id: string;
+    billNumber: string | null;
+    status: BillStatus;
+    totalPaise: number;
+    currency: string;
+    customerName: string | null;
+    orderType: OrderType;
+    tableNameSnapshot: string | null;
+    createdAt: string;
+    finalizedAt: string | null;
   }>;
 }

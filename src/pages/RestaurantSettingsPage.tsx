@@ -11,6 +11,7 @@ import {
   ReceiptText,
   SlidersHorizontal,
   Users,
+  Printer,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -759,6 +760,27 @@ export function RestaurantSettingsPage() {
                   </div>
                 ))}
               </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-black/[0.08] bg-white p-6 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0071E3]/10 text-[#0071E3]">
+                <Printer className="h-4 w-4" />
+              </div>
+              <div>
+                <h2 className="text-[15px] font-semibold text-[#1D1D1F]">
+                  Hardware &amp; Printers
+                </h2>
+                <p className="text-xs text-[#6E6E73]">
+                  Configure receipt printers, print routing, and kitchen order tickets
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Link to="/printer" className="apple-btn-primary text-xs">
+                Manage Printers
+              </Link>
             </div>
           </section>
         </div>

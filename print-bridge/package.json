@@ -1,0 +1,17 @@
+{
+  "name": "kanak-print-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight local printer connectivity bridge for KANAK POS (Windows USB, Windows Driver, LAN/Wi-Fi, and Serial/COM).",
+  "type": "module",
+  "bin": {
+    "kanak-bridge": "./src/cli.mjs"
+  },
+  "scripts": {
+    "start": "node ./src/cli.mjs start",
+    "pair": "node ./src/cli.mjs pair"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

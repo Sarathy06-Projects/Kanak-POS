@@ -41,7 +41,7 @@ export function ReceiptTemplate({
     >
       {/* Header uses latest restaurant profile details (PRD 5.1) */}
       <div className={alignment === 'CENTER' ? 'text-center' : 'text-left'}>
-        {restaurant.logoUrl && (
+        {restaurant.logoUrl && restaurant.showReceiptLogo !== false && (
           <img
             src={restaurant.logoUrl}
             alt={restaurant.name}
@@ -57,7 +57,7 @@ export function ReceiptTemplate({
         >
           {restaurant.name}
         </div>
-        {restaurant.address && (
+        {restaurant.address && restaurant.showReceiptAddress !== false && (
           <div className="mt-0.5 whitespace-pre-wrap text-[11px] leading-tight text-neutral-800 [overflow-wrap:anywhere]">
             {restaurant.address}
           </div>
@@ -99,12 +99,14 @@ export function ReceiptTemplate({
 
       {/* Bill Identity */}
       <div className="space-y-0.5 text-[11px]">
-        <div className="flex justify-between gap-2">
-          <span className="shrink-0">Bill No:</span>
-          <span className="min-w-0 text-right font-bold [overflow-wrap:anywhere]">
-            {bill.billNumber || 'DRAFT'}
-          </span>
-        </div>
+        {restaurant.showReceiptInvoiceNumber !== false && (
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Bill No:</span>
+            <span className="min-w-0 text-right font-bold [overflow-wrap:anywhere]">
+              {bill.billNumber || 'DRAFT'}
+            </span>
+          </div>
+        )}
         <div className="flex justify-between gap-2">
           <span className="shrink-0">Date:</span>
           <span className="min-w-0 text-right [overflow-wrap:anywhere]">{formattedTime}</span>
@@ -273,28 +275,30 @@ export function ReceiptTemplate({
         <span className="shrink-0">{formatMoney(bill.totalPaise, currency)}</span>
       </div>
 
-      <div className="mt-1 space-y-0.5 text-[11px]">
-        <div className="flex justify-between gap-2">
-          <span className="shrink-0">Payment Mode:</span>
-          <span className="min-w-0 text-right font-semibold">{bill.paymentMethod}</span>
+      {restaurant.showReceiptPaymentDetails !== false && (
+        <div className="mt-1 space-y-0.5 text-[11px]">
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Payment Mode:</span>
+            <span className="min-w-0 text-right font-semibold">{bill.paymentMethod}</span>
+          </div>
+          {bill.paymentMethod === 'SPLIT' && bill.paymentSplits && bill.paymentSplits.length > 0 && (
+            <div className="text-[10px] text-neutral-700">
+              {bill.paymentSplits.map((s, idx) => (
+                <div key={idx} className="flex justify-between">
+                  <span>• {s.method}</span>
+                  <span>{formatMoney(s.amountPaise, currency)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {bill.cashTenderedPaise !== null && bill.cashTenderedPaise !== undefined && bill.cashTenderedPaise > 0 && (
+            <div className="flex justify-between text-[10px] text-neutral-700">
+              <span>Cash Tendered: {formatMoney(bill.cashTenderedPaise, currency)}</span>
+              <span>Change: {formatMoney(bill.changeDuePaise ?? 0, currency)}</span>
+            </div>
+          )}
         </div>
-        {bill.paymentMethod === 'SPLIT' && bill.paymentSplits && bill.paymentSplits.length > 0 && (
-          <div className="text-[10px] text-neutral-700">
-            {bill.paymentSplits.map((s, idx) => (
-              <div key={idx} className="flex justify-between">
-                <span>• {s.method}</span>
-                <span>{formatMoney(s.amountPaise, currency)}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {bill.cashTenderedPaise !== null && bill.cashTenderedPaise !== undefined && bill.cashTenderedPaise > 0 && (
-          <div className="flex justify-between text-[10px] text-neutral-700">
-            <span>Cash Tendered: {formatMoney(bill.cashTenderedPaise, currency)}</span>
-            <span>Change: {formatMoney(bill.changeDuePaise ?? 0, currency)}</span>
-          </div>
-        )}
-      </div>
+      )}
 
       {bill.taxPaise > 0 && items.some((it) => (it.taxPaise ?? 0) > 0) && (
         <div className="mt-2 border-t border-dashed border-black pt-1.5 text-[9.5px] tabular-nums">

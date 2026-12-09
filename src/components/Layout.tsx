@@ -82,7 +82,7 @@ export function Layout({ children }: { children: ReactNode }) {
     { to: '/menu', label: 'Menu Management', icon: UtensilsCrossed, show: isOwner },
     // { to: '/whatsapp', label: 'WhatsApp Receipts', icon: MessageCircle, show: isOwner }
     { to: '/settings', label: 'Restaurant Profile', icon: SlidersHorizontal, show: isOwner },
-    { to: '/printer', label: 'Printer', icon: Printer, show: true },
+    { to: '/printer', label: 'Hardware & Printers', icon: Printer, show: true },
     { to: '/pricing', label: 'Plans & Pricing', icon: CreditCard, show: isOwner },
   ].filter((item) => item.show);
 

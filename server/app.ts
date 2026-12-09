@@ -8,6 +8,7 @@ import { billRoutes } from './routes/bills.js';
 import { menuRoutes } from './routes/menu.js';
 import { onboardingRoutes } from './routes/onboarding.js';
 import { paymentRoutes } from './routes/payments.js';
+import { bridgeAgentRoutes, printerRoutes } from './routes/printers.js';
 import { printRoutes } from './routes/prints.js';
 import { subscriptionRoutes } from './routes/subscriptions.js';
 import { tableRoutes } from './routes/tables.js';
@@ -67,13 +68,23 @@ export function createApp() {
     })
   );
 
+  app.use(
+    '/print-bridge-agent/*',
+    rateLimitMiddleware({
+      namespace: 'print-bridge-agent',
+      maxRequests: 180,
+      windowMs: 60_000,
+    })
+  );
+
   app.get('/health', (c) => {
     return c.json({ ok: true, service: 'kanak-pos-api', timestamp: new Date().toISOString() });
   });
 
-  // Public asset serving and WhatsApp public receipt/webhook routes
+  // Public asset serving, bridge token-authenticated endpoints, and WhatsApp public routes
   app.route('/', assetPublicRoutes);
   app.route('/', whatsappPublicRoutes);
+  app.route('/', bridgeAgentRoutes);
 
   // All business routes require verified Neon Auth JWT
   app.use('/*', authMiddleware);
@@ -81,6 +92,7 @@ export function createApp() {
   app.route('/', menuRoutes);
   app.route('/', billRoutes);
   app.route('/', printRoutes);
+  app.route('/', printerRoutes);
   app.route('/', tableRoutes);
   app.route('/', subscriptionRoutes);
   app.route('/', paymentRoutes);

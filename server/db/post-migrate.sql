@@ -1,15 +1,28 @@
--- Ensure compliance & receipt visibility columns exist on existing databases
+-- Ensure compliance, receipt visibility, and printer management columns exist
 ALTER TABLE public.restaurants
   ADD COLUMN IF NOT EXISTS fssai_number text,
   ADD COLUMN IF NOT EXISTS show_phone_on_receipt boolean NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS show_gstin_on_receipt boolean NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS show_fssai_on_receipt boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS default_receipt_printer_id uuid,
+  ADD COLUMN IF NOT EXISTS default_kitchen_printer_id uuid,
+  ADD COLUMN IF NOT EXISTS auto_print_after_billing boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS print_copies integer NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS enable_cut_command boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_receipt_logo boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_receipt_address boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_receipt_invoice_number boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_receipt_payment_details boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS show_receipt_qr_code boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS gst_type text NOT NULL DEFAULT 'INTRA',
   ADD COLUMN IF NOT EXISTS service_charge_enabled boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS service_charge_rate_bps integer NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS enable_table_management boolean NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS enable_table_management boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS kot_template_config jsonb NOT NULL DEFAULT '{"paperWidth":"80mm","headerTitle":"KITCHEN ORDER TICKET","stationLabel":"MAIN KITCHEN","showKotNumber":true,"showOrderType":true,"showTableNumber":true,"showTimestamp":true,"showModifiers":true,"showSpecialInstructions":true,"showStationName":true,"enableCutCommand":true,"fontSize":"NORMAL","footerText":""}'::jsonb,
+  ADD COLUMN IF NOT EXISTS print_routing_config jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE public.categories
+  ADD COLUMN IF NOT EXISTS printer_id uuid,
   ADD COLUMN IF NOT EXISTS tax_mode text,
   ADD COLUMN IF NOT EXISTS tax_rate_bps integer;
 
@@ -56,6 +69,75 @@ CREATE TABLE IF NOT EXISTS public.restaurant_tables (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE public.print_jobs
+  ADD COLUMN IF NOT EXISTS printer_id uuid,
+  ADD COLUMN IF NOT EXISTS printer_name_snapshot text,
+  ADD COLUMN IF NOT EXISTS print_purpose text NOT NULL DEFAULT 'RECEIPT',
+  ADD COLUMN IF NOT EXISTS protocol text NOT NULL DEFAULT 'BROWSER',
+  ADD COLUMN IF NOT EXISTS idempotency_key text,
+  ADD COLUMN IF NOT EXISTS bridge_job_id text,
+  ADD COLUMN IF NOT EXISTS routing_decision jsonb,
+  ADD COLUMN IF NOT EXISTS acknowledged_at timestamptz;
+
+CREATE TABLE IF NOT EXISTS public.print_bridges (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  platform text NOT NULL DEFAULT 'WINDOWS',
+  local_endpoint text NOT NULL DEFAULT 'http://127.0.0.1:17420',
+  status text NOT NULL DEFAULT 'PENDING_PAIRING',
+  token_hash text,
+  pairing_code_hash text,
+  pairing_code_expires_at timestamptz,
+  app_version text,
+  last_seen_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.restaurant_printers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  manufacturer text NOT NULL DEFAULT 'Generic',
+  model text NOT NULL DEFAULT 'Generic ESC/POS',
+  model_match_type text NOT NULL DEFAULT 'LISTED',
+  connection_type text NOT NULL,
+  protocol text NOT NULL DEFAULT 'ESC_POS',
+  paper_width text NOT NULL DEFAULT '80mm',
+  assigned_role text NOT NULL DEFAULT 'RECEIPT',
+  location text NOT NULL DEFAULT 'Main Counter',
+  assigned_purposes jsonb NOT NULL DEFAULT '["RECEIPT"]'::jsonb,
+  is_default boolean NOT NULL DEFAULT false,
+  backup_printer_id uuid,
+  connection_config jsonb NOT NULL DEFAULT '{}'::jsonb,
+  encrypted_secret text,
+  capabilities jsonb NOT NULL DEFAULT '{}'::jsonb,
+  connection_status text NOT NULL DEFAULT 'REQUIRES_SETUP',
+  last_error text,
+  last_connected_at timestamptz,
+  last_test_print_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.restaurant_printers
+  ADD COLUMN IF NOT EXISTS location text NOT NULL DEFAULT 'Main Counter',
+  ADD COLUMN IF NOT EXISTS assigned_purposes jsonb NOT NULL DEFAULT '["RECEIPT"]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS public.print_job_attempts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  print_job_id uuid NOT NULL REFERENCES public.print_jobs(id) ON DELETE CASCADE,
+  printer_id uuid,
+  attempt_number integer NOT NULL DEFAULT 1,
+  status text NOT NULL,
+  adapter text NOT NULL,
+  error_code text,
+  error_message text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
 -- Force RLS so even table owners cannot accidentally bypass when role switches,
 -- and grant restricted app role access to public schema tables.
 GRANT USAGE ON SCHEMA public TO restaurantos_app;
@@ -79,17 +161,127 @@ ALTER TABLE public.receipt_links FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_messages FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_webhook_events FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.message_usage FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.print_bridges ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.print_bridges FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.restaurant_printers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.restaurant_printers FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.print_job_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.print_job_attempts FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_tables ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.restaurant_tables FORCE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'print_bridges' AND policyname = 'print_bridges_tenant_all') THEN
+    CREATE POLICY print_bridges_tenant_all ON public.print_bridges AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'restaurant_printers' AND policyname = 'restaurant_printers_tenant_all') THEN
+    CREATE POLICY restaurant_printers_tenant_all ON public.restaurant_printers AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'print_job_attempts' AND policyname = 'print_job_attempts_tenant_all') THEN
+    CREATE POLICY print_job_attempts_tenant_all ON public.print_job_attempts AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'restaurant_tables' AND policyname = 'restaurant_tables_tenant_all') THEN
     CREATE POLICY restaurant_tables_tenant_all ON public.restaurant_tables AS PERMISSIVE FOR ALL TO restaurantos_app
       USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
       WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
   END IF;
 END $$;
+
+CREATE TABLE IF NOT EXISTS public.virtual_printers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  profile text NOT NULL DEFAULT 'GENERIC_80MM',
+  paper_width text NOT NULL DEFAULT '80mm',
+  printable_width_mm integer NOT NULL DEFAULT 72,
+  columns_per_line integer NOT NULL DEFAULT 48,
+  connection_type text NOT NULL DEFAULT 'USB',
+  is_enabled boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.restaurant_printers
+  ADD COLUMN IF NOT EXISTS location text NOT NULL DEFAULT 'Main Counter',
+  ADD COLUMN IF NOT EXISTS assigned_purposes jsonb NOT NULL DEFAULT '["RECEIPT"]'::jsonb;
+
+CREATE TABLE IF NOT EXISTS public.virtual_printer_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  printer_id uuid REFERENCES public.virtual_printers(id) ON DELETE SET NULL,
+  bill_id uuid,
+  is_simulated boolean NOT NULL DEFAULT true,
+  source_type text NOT NULL DEFAULT 'SAMPLE_BILL',
+  bill_ref_label text NOT NULL DEFAULT 'SAMPLE-001',
+  printer_name_snapshot text NOT NULL,
+  paper_width text NOT NULL DEFAULT '80mm',
+  connection_type text NOT NULL DEFAULT 'USB',
+  status text NOT NULL DEFAULT 'QUEUED',
+  job_payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  error_message text,
+  retry_count integer NOT NULL DEFAULT 0,
+  idempotency_key text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  completed_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS public.virtual_printer_settings (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+  restaurant_id uuid NOT NULL REFERENCES public.restaurants(id) ON DELETE CASCADE,
+  paper_width text NOT NULL DEFAULT '80mm',
+  print_logo boolean NOT NULL DEFAULT true,
+  print_gst boolean NOT NULL DEFAULT true,
+  print_qr_code boolean NOT NULL DEFAULT true,
+  print_barcode boolean NOT NULL DEFAULT false,
+  footer_text text NOT NULL DEFAULT 'Thank you for dining with us!',
+  character_spacing integer NOT NULL DEFAULT 0,
+  line_spacing integer NOT NULL DEFAULT 30,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.virtual_printers, public.virtual_printer_jobs, public.virtual_printer_settings TO restaurantos_app;
+
+ALTER TABLE public.virtual_printers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.virtual_printers FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.virtual_printer_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.virtual_printer_jobs FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.virtual_printer_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.virtual_printer_settings FORCE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'virtual_printers' AND policyname = 'virtual_printers_tenant_all') THEN
+    CREATE POLICY virtual_printers_tenant_all ON public.virtual_printers AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'virtual_printer_jobs' AND policyname = 'virtual_printer_jobs_tenant_all') THEN
+    CREATE POLICY virtual_printer_jobs_tenant_all ON public.virtual_printer_jobs AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'virtual_printer_settings' AND policyname = 'virtual_printer_settings_tenant_all') THEN
+    CREATE POLICY virtual_printer_settings_tenant_all ON public.virtual_printer_settings AS PERMISSIVE FOR ALL TO restaurantos_app
+      USING (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid)
+      WITH CHECK (restaurant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS virtual_printers_restaurant_idx
+  ON public.virtual_printers (restaurant_id, created_at);
+CREATE INDEX IF NOT EXISTS virtual_printer_jobs_restaurant_created_idx
+  ON public.virtual_printer_jobs (restaurant_id, created_at);
+CREATE INDEX IF NOT EXISTS virtual_printer_jobs_restaurant_status_idx
+  ON public.virtual_printer_jobs (restaurant_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS virtual_printer_settings_restaurant_idx
+  ON public.virtual_printer_settings (restaurant_id);
 
 -- Concurrency-safe, tenant-scoped atomic bill number allocator.
 -- Uses SECURITY DEFINER so both OWNER and CASHIER roles can allocate the next
@@ -346,6 +538,18 @@ CREATE INDEX IF NOT EXISTS bills_restaurant_status_finalized_idx
   ON public.bills (restaurant_id, status, finalized_at);
 CREATE INDEX IF NOT EXISTS print_jobs_restaurant_created_idx
   ON public.print_jobs (restaurant_id, created_at);
+CREATE INDEX IF NOT EXISTS print_jobs_restaurant_status_idx
+  ON public.print_jobs (restaurant_id, status, created_at);
+CREATE INDEX IF NOT EXISTS print_bridges_restaurant_idx
+  ON public.print_bridges (restaurant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS print_bridges_token_hash_idx
+  ON public.print_bridges (token_hash);
+CREATE INDEX IF NOT EXISTS restaurant_printers_restaurant_idx
+  ON public.restaurant_printers (restaurant_id);
+CREATE INDEX IF NOT EXISTS restaurant_printers_role_idx
+  ON public.restaurant_printers (restaurant_id, assigned_role, is_default);
+CREATE INDEX IF NOT EXISTS print_job_attempts_job_idx
+  ON public.print_job_attempts (restaurant_id, print_job_id, attempt_number);
 CREATE INDEX IF NOT EXISTS tenant_subscriptions_restaurant_status_idx
   ON public.tenant_subscriptions (restaurant_id, status);
 CREATE INDEX IF NOT EXISTS whatsapp_messages_restaurant_bill_created_idx

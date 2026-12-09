@@ -63,6 +63,52 @@ export const restaurants = pgTable(
     receiptAlignment: text('receipt_alignment').default('CENTER').notNull(), // LEFT | CENTER
     printerRoute: text('printer_route').default('BROWSER').notNull(), // BROWSER | EDGE_HUB
     printerName: text('printer_name').default('OS Print Dialog').notNull(),
+    defaultReceiptPrinterId: uuid('default_receipt_printer_id'),
+    defaultKitchenPrinterId: uuid('default_kitchen_printer_id'),
+    autoPrintAfterBilling: boolean('auto_print_after_billing').default(false).notNull(),
+    printCopies: integer('print_copies').default(1).notNull(),
+    enableCutCommand: boolean('enable_cut_command').default(true).notNull(),
+    showReceiptLogo: boolean('show_receipt_logo').default(true).notNull(),
+    showReceiptAddress: boolean('show_receipt_address').default(true).notNull(),
+    showReceiptInvoiceNumber: boolean('show_receipt_invoice_number').default(true).notNull(),
+    showReceiptPaymentDetails: boolean('show_receipt_payment_details').default(true).notNull(),
+    showReceiptQrCode: boolean('show_receipt_qr_code').default(false).notNull(),
+    kotTemplateConfig: jsonb('kot_template_config')
+      .$type<{
+        paperWidth: '58mm' | '80mm';
+        headerTitle: string;
+        stationLabel: string;
+        showKotNumber: boolean;
+        showOrderType: boolean;
+        showTableNumber: boolean;
+        showTimestamp: boolean;
+        showModifiers: boolean;
+        showSpecialInstructions: boolean;
+        showStationName: boolean;
+        enableCutCommand: boolean;
+        fontSize: 'NORMAL' | 'LARGE';
+        footerText: string;
+      }>()
+      .default({
+        paperWidth: '80mm',
+        headerTitle: 'KITCHEN ORDER TICKET',
+        stationLabel: 'MAIN KITCHEN',
+        showKotNumber: true,
+        showOrderType: true,
+        showTableNumber: true,
+        showTimestamp: true,
+        showModifiers: true,
+        showSpecialInstructions: true,
+        showStationName: true,
+        enableCutCommand: true,
+        fontSize: 'NORMAL',
+        footerText: '',
+      })
+      .notNull(),
+    printRoutingConfig: jsonb('print_routing_config')
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
     billPrefix: text('bill_prefix').default('INV').notNull(),
     nextBillSeq: integer('next_bill_seq').default(1).notNull(),
     cashierJoinCode: text('cashier_join_code'),
@@ -128,8 +174,9 @@ export const categories = pgTable(
     name: text('name').notNull(),
     displayOrder: integer('display_order').default(0).notNull(),
     isActive: boolean('is_active').default(true).notNull(),
-    taxMode: text('tax_mode'),
-    taxRateBps: integer('tax_rate_bps'),
+    printerId: uuid('printer_id'),
+    taxMode: text('tax_mode'), // nullable: NONE | EXCLUSIVE | INCLUSIVE (null = inherit restaurant)
+    taxRateBps: integer('tax_rate_bps'), // nullable: null = inherit restaurant
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -172,8 +219,8 @@ export const menuItems = pgTable(
     name: text('name').notNull(),
     pricePaise: integer('price_paise').notNull(),
     isAvailable: boolean('is_available').default(true).notNull(),
-    taxMode: text('tax_mode'),
-    taxRateBps: integer('tax_rate_bps'),
+    taxMode: text('tax_mode'), // nullable: NONE | EXCLUSIVE | INCLUSIVE (null = inherit category/restaurant)
+    taxRateBps: integer('tax_rate_bps'), // nullable: null = inherit category/restaurant
     description: text('description'),
     imageUrl: text('image_url'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -308,7 +355,7 @@ export const billItems = pgTable(
     itemNameSnapshot: text('item_name_snapshot').notNull(),
     unitPricePaiseSnapshot: integer('unit_price_paise_snapshot').notNull(),
     quantity: integer('quantity').notNull(),
-    discountType: text('discount_type').default('NONE').notNull(),
+    discountType: text('discount_type').default('NONE').notNull(), // NONE | PERCENT | FLAT
     discountValueBps: integer('discount_value_bps').default(0).notNull(),
     discountPaise: integer('discount_paise').default(0).notNull(),
     taxablePaise: integer('taxable_paise').default(0).notNull(),
@@ -350,19 +397,28 @@ export const printJobs = pgTable(
       .notNull()
       .references(() => restaurants.id, { onDelete: 'cascade' }),
     billId: uuid('bill_id').references(() => bills.id, { onDelete: 'cascade' }),
+    printerId: uuid('printer_id'),
+    printerNameSnapshot: text('printer_name_snapshot'),
+    printPurpose: text('print_purpose').default('RECEIPT').notNull(), // RECEIPT | KITCHEN | COUNTER | BACKUP | TEST
+    protocol: text('protocol').default('BROWSER').notNull(), // ESC_POS | STAR_PRNT | WINDOWS_DRIVER | BROWSER
     jobType: text('job_type').notNull(), // INITIAL | REPRINT | TEST
     printerRoute: text('printer_route').notNull(), // BROWSER | EDGE_HUB
     paperWidth: text('paper_width').notNull(), // 58mm | 80mm
-    status: text('status').notNull(), // QUEUED | SENT | PRINTED | FAILED
+    status: text('status').notNull(), // PENDING | QUEUED | SENT | PRINTED | FAILED | UNKNOWN
     attempts: integer('attempts').default(1).notNull(),
+    idempotencyKey: text('idempotency_key'),
+    bridgeJobId: text('bridge_job_id'),
+    routingDecision: jsonb('routing_decision').$type<Record<string, unknown> | null>(),
     errorDetails: text('error_details'),
     triggeredByUserId: uuid('triggered_by_user_id').notNull(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index('print_jobs_restaurant_bill_idx').on(table.restaurantId, table.billId),
     index('print_jobs_restaurant_created_idx').on(table.restaurantId, table.createdAt),
+    index('print_jobs_restaurant_status_idx').on(table.restaurantId, table.status, table.createdAt),
     pgPolicy('print_jobs_tenant_all', {
       for: 'all',
       to: appRole,
@@ -729,6 +785,161 @@ export const messageUsage = pgTable(
   ]
 );
 
+export interface PrinterCapabilitiesConfig {
+  characterEncoding: string;
+  supportsAlignment: boolean;
+  supportsBold: boolean;
+  supportsFontSize: boolean;
+  supportsImage: boolean;
+  supportsQrCode: boolean;
+  supportsBarcode: boolean;
+  supportsCut: boolean;
+  supportsCashDrawer: boolean;
+  supportsDensity: boolean;
+  supportsSpeed: boolean;
+}
+
+export interface PrinterConnectionConfig {
+  ipAddress?: string;
+  port?: number;
+  usbVendorId?: string;
+  usbProductId?: string;
+  usbDeviceName?: string;
+  bluetoothAddress?: string;
+  bluetoothDeviceName?: string;
+  serialPort?: string;
+  baudRate?: number;
+  windowsPrinterName?: string;
+  bridgeId?: string;
+  stationTag?: string;
+  printDensity?: number;
+  printSpeed?: number;
+  timeoutMs?: number;
+  retryLimit?: number;
+}
+
+export const printBridges = pgTable(
+  'print_bridges',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    platform: text('platform').default('WINDOWS').notNull(), // WINDOWS | MACOS | LINUX
+    localEndpoint: text('local_endpoint').default('http://127.0.0.1:17420').notNull(),
+    status: text('status').default('PENDING_PAIRING').notNull(), // ONLINE | OFFLINE | PENDING_PAIRING | REVOKED
+    tokenHash: text('token_hash'),
+    pairingCodeHash: text('pairing_code_hash'),
+    pairingCodeExpiresAt: timestamp('pairing_code_expires_at', { withTimezone: true }),
+    appVersion: text('app_version'),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('print_bridges_restaurant_idx').on(table.restaurantId),
+    uniqueIndex('print_bridges_token_hash_idx').on(table.tokenHash),
+    pgPolicy('print_bridges_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const restaurantPrinters = pgTable(
+  'restaurant_printers',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    manufacturer: text('manufacturer').default('Generic').notNull(),
+    model: text('model').default('Generic ESC/POS').notNull(),
+    modelMatchType: text('model_match_type').default('LISTED').notNull(), // LISTED | UNLISTED | UNKNOWN
+    connectionType: text('connection_type').notNull(), // USB | BLUETOOTH | LAN | WIFI | SERIAL | WINDOWS_DRIVER | BROWSER
+    protocol: text('protocol').default('ESC_POS').notNull(), // ESC_POS | STAR_PRNT | WINDOWS_DRIVER | BROWSER
+    paperWidth: text('paper_width').default('80mm').notNull(), // 58mm | 80mm
+    location: text('location').default('Main Counter').notNull(),
+    assignedRole: text('assigned_role').default('RECEIPT').notNull(), // RECEIPT | KITCHEN | BAR | COUNTER | PACKING | BACKUP
+    assignedPurposes: jsonb('assigned_purposes')
+      .$type<string[]>()
+      .default(['RECEIPT'])
+      .notNull(),
+    isDefault: boolean('is_default').default(false).notNull(),
+    backupPrinterId: uuid('backup_printer_id'),
+    connectionConfig: jsonb('connection_config')
+      .$type<PrinterConnectionConfig>()
+      .default({})
+      .notNull(),
+    encryptedSecret: text('encrypted_secret'),
+    capabilities: jsonb('capabilities')
+      .$type<PrinterCapabilitiesConfig>()
+      .default({
+        characterEncoding: 'CP437',
+        supportsAlignment: true,
+        supportsBold: true,
+        supportsFontSize: true,
+        supportsImage: true,
+        supportsQrCode: true,
+        supportsBarcode: true,
+        supportsCut: true,
+        supportsCashDrawer: false,
+        supportsDensity: false,
+        supportsSpeed: false,
+      })
+      .notNull(),
+    connectionStatus: text('connection_status').default('REQUIRES_SETUP').notNull(), // CONNECTED | DISCONNECTED | CONNECTING | ERROR | REQUIRES_SETUP
+    lastError: text('last_error'),
+    lastConnectedAt: timestamp('last_connected_at', { withTimezone: true }),
+    lastTestPrintAt: timestamp('last_test_print_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('restaurant_printers_restaurant_idx').on(table.restaurantId),
+    index('restaurant_printers_role_idx').on(table.restaurantId, table.assignedRole, table.isDefault),
+    pgPolicy('restaurant_printers_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const printJobAttempts = pgTable(
+  'print_job_attempts',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    printJobId: uuid('print_job_id')
+      .notNull()
+      .references(() => printJobs.id, { onDelete: 'cascade' }),
+    printerId: uuid('printer_id'),
+    attemptNumber: integer('attempt_number').default(1).notNull(),
+    status: text('status').notNull(), // PENDING | SENT | PRINTED | FAILED | UNKNOWN
+    adapter: text('adapter').notNull(), // BROWSER | BRIDGE_LAN | BRIDGE_USB | BRIDGE_SERIAL | BRIDGE_WINDOWS | WEBSERIAL | WEBUSB
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('print_job_attempts_job_idx').on(table.restaurantId, table.printJobId, table.attemptNumber),
+    pgPolicy('print_job_attempts_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
 export const restaurantTables = pgTable(
   'restaurant_tables',
   {
@@ -749,6 +960,97 @@ export const restaurantTables = pgTable(
   (table) => [
     index('restaurant_tables_restaurant_idx').on(table.restaurantId, table.displayOrder),
     pgPolicy('restaurant_tables_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const virtualPrinters = pgTable(
+  'virtual_printers',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    profile: text('profile').default('GENERIC_80MM').notNull(), // GENERIC_58MM | GENERIC_80MM | GENERIC_3INCH
+    paperWidth: text('paper_width').default('80mm').notNull(), // 58mm | 80mm
+    printableWidthMm: integer('printable_width_mm').default(72).notNull(),
+    columnsPerLine: integer('columns_per_line').default(48).notNull(),
+    connectionType: text('connection_type').default('USB').notNull(), // USB | BLUETOOTH | NETWORK | SERIAL | BROWSER
+    isEnabled: boolean('is_enabled').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('virtual_printers_restaurant_idx').on(table.restaurantId, table.createdAt),
+    pgPolicy('virtual_printers_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const virtualPrinterJobs = pgTable(
+  'virtual_printer_jobs',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    printerId: uuid('printer_id').references(() => virtualPrinters.id, { onDelete: 'set null' }),
+    billId: uuid('bill_id'),
+    isSimulated: boolean('is_simulated').default(true).notNull(),
+    sourceType: text('source_type').default('SAMPLE_BILL').notNull(), // EXISTING_BILL | SAMPLE_BILL | CUSTOM_BILL
+    billRefLabel: text('bill_ref_label').default('SAMPLE-001').notNull(),
+    printerNameSnapshot: text('printer_name_snapshot').notNull(),
+    paperWidth: text('paper_width').default('80mm').notNull(), // 58mm | 80mm
+    connectionType: text('connection_type').default('USB').notNull(),
+    status: text('status').default('QUEUED').notNull(), // QUEUED | PROCESSING | PRINTED_SIMULATED | FAILED | CANCELLED
+    jobPayload: jsonb('job_payload').$type<Record<string, unknown>>().default({}).notNull(),
+    errorMessage: text('error_message'),
+    retryCount: integer('retry_count').default(0).notNull(),
+    idempotencyKey: text('idempotency_key'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('virtual_printer_jobs_restaurant_created_idx').on(table.restaurantId, table.createdAt),
+    index('virtual_printer_jobs_restaurant_status_idx').on(table.restaurantId, table.status),
+    pgPolicy('virtual_printer_jobs_tenant_all', {
+      for: 'all',
+      to: appRole,
+      using: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+      withCheck: sql`${table.restaurantId} = ${currentTenantIdSql}`,
+    }),
+  ]
+);
+
+export const virtualPrinterSettings = pgTable(
+  'virtual_printer_settings',
+  {
+    id: uuid('id').defaultRandom().primaryKey().notNull(),
+    restaurantId: uuid('restaurant_id')
+      .notNull()
+      .references(() => restaurants.id, { onDelete: 'cascade' }),
+    paperWidth: text('paper_width').default('80mm').notNull(),
+    printLogo: boolean('print_logo').default(true).notNull(),
+    printGst: boolean('print_gst').default(true).notNull(),
+    printQrCode: boolean('print_qr_code').default(true).notNull(),
+    printBarcode: boolean('print_barcode').default(false).notNull(),
+    footerText: text('footer_text').default('Thank you for dining with us!').notNull(),
+    characterSpacing: integer('character_spacing').default(0).notNull(),
+    lineSpacing: integer('line_spacing').default(30).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('virtual_printer_settings_restaurant_idx').on(table.restaurantId),
+    pgPolicy('virtual_printer_settings_tenant_all', {
       for: 'all',
       to: appRole,
       using: sql`${table.restaurantId} = ${currentTenantIdSql}`,

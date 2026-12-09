@@ -16,12 +16,22 @@ import {
   setFallbackSessionToken,
 } from '../lib/auth';
 import { clearAllTenantCaches } from '../lib/tenant-cache';
+import {
+  executeReceiptPrint,
+  type PrintExecutionResult,
+} from '../lib/print-engine';
+import {
+  DEFAULT_PRINT_ROUTING_CONFIG,
+  normalizePrintRoutingConfig,
+  resolveDeterministicPrintRoute,
+} from '../lib/print-routing';
 import type {
   AuthUser,
   MembershipSummary,
   PlanUsageSummary,
   ReceiptDocument,
   Restaurant,
+  RestaurantPrinter,
   TenantRole,
 } from '../lib/types';
 import { ReceiptTemplate } from '../components/ReceiptTemplate';
@@ -43,7 +53,14 @@ interface AuthContextValue {
   switchRestaurant: (restaurantId: string) => Promise<void>;
   toggleCashierMode: (locked: boolean) => void;
   signOut: () => Promise<void>;
-  printReceipt: (doc: ReceiptDocument, jobType: 'INITIAL' | 'REPRINT' | 'TEST') => Promise<void>;
+  printReceipt: (
+    doc: ReceiptDocument,
+    jobType: 'INITIAL' | 'REPRINT' | 'TEST',
+    options?: {
+      printer?: RestaurantPrinter | null;
+      forceBrowserFallback?: boolean;
+    }
+  ) => Promise<PrintExecutionResult>;
 }
 
 const PROTECTED_PREFIXES = [
@@ -197,49 +214,90 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const printReceipt = useCallback(
-    async (doc: ReceiptDocument, jobType: 'INITIAL' | 'REPRINT' | 'TEST') => {
-      let recordedJobId: string | null = null;
-      try {
-        const res = await api.recordPrintJob({
-          billId: jobType === 'TEST' ? null : doc.bill.id,
-          jobType,
-          printerRoute: doc.restaurant.printerRoute,
-          paperWidth: doc.restaurant.receiptPaperWidth,
-          status: 'SENT',
-        });
-        recordedJobId = res.printJob.id;
-      } catch (err) {
-        showToast(
-          err instanceof Error
-            ? `Print tracking warning: ${err.message}. Attempting browser print anyway.`
-            : 'Print tracking warning; attempting browser print anyway.',
-          'info'
-        );
+    async (
+      doc: ReceiptDocument,
+      jobType: 'INITIAL' | 'REPRINT' | 'TEST',
+      options?: {
+        printer?: RestaurantPrinter | null;
+        forceBrowserFallback?: boolean;
+      }
+    ): Promise<PrintExecutionResult> => {
+      let targetPrinter = options?.printer ?? null;
+      let routeForceBrowserFallback = Boolean(options?.forceBrowserFallback);
+
+      if (!targetPrinter && !routeForceBrowserFallback) {
+        try {
+          const overview = await api.getPrintersOverview();
+          const routingCfg = normalizePrintRoutingConfig(
+            overview.routingConfig || DEFAULT_PRINT_ROUTING_CONFIG,
+            {
+              defaultReceiptPrinterId: overview.overview.defaultReceiptPrinter?.id ?? null,
+              defaultKitchenPrinterId: overview.overview.defaultKitchenPrinter?.id ?? null,
+            }
+          );
+          const route = resolveDeterministicPrintRoute({
+            workflow: 'RECEIPT',
+            printers: overview.printers,
+            routingConfig: routingCfg,
+          });
+
+          if (route.status === 'DISABLED') {
+            showToast(route.reason, 'info');
+            return {
+              outcome: 'DUPLICATE_SKIPPED',
+              printJobId: null,
+              message: route.reason,
+            };
+          }
+          if (route.status === 'BLOCKED') {
+            showToast(route.reason, 'error');
+            return {
+              outcome: 'FAILED',
+              printJobId: null,
+              message: route.reason,
+            };
+          }
+          if (route.status === 'BROWSER_FALLBACK') {
+            routeForceBrowserFallback = true;
+          } else {
+            const selectedId = route.selectedPrinterIds[0] ?? null;
+            targetPrinter =
+              (selectedId ? overview.printers.find((p) => p.id === selectedId) : null) ||
+              overview.overview.defaultReceiptPrinter ||
+              overview.printers.find((p) => p.isDefault && p.assignedRole === 'RECEIPT') ||
+              null;
+            if (route.usedBackup && targetPrinter) {
+              showToast(`Primary receipt printer unavailable — failing over to ${targetPrinter.name}.`, 'info');
+            }
+          }
+        } catch {
+          targetPrinter = null;
+        }
       }
 
-      setPrintDoc(doc);
-
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          try {
-            window.print();
-            if (recordedJobId) {
-              api.updatePrintJobStatus(recordedJobId, 'PRINTED').catch(() => {});
-            }
-          } catch (err) {
-            if (recordedJobId) {
-              api
-                .updatePrintJobStatus(
-                  recordedJobId,
-                  'FAILED',
-                  err instanceof Error ? err.message : 'Browser print failed'
-                )
-                .catch(() => {});
-            }
-            showToast('Print dialog failed to open. Finalized bill remains saved.', 'error');
-          }
-        });
+      const result = await executeReceiptPrint({
+        doc,
+        jobType,
+        targetPrinter,
+        forceBrowserFallback: routeForceBrowserFallback,
+        onRenderBrowserDoc: (renderedDoc) => setPrintDoc(renderedDoc),
       });
+
+      if (result.outcome === 'PRINTED') {
+        if (result.usedFallbackBrowserPrint) {
+          showToast(result.message, 'info');
+        } else {
+          showToast(result.message, 'success');
+        }
+      } else if (result.outcome === 'QUEUED_FOR_BRIDGE') {
+        showToast(result.message, 'info');
+      } else if (result.outcome === 'UNKNOWN' || result.outcome === 'DUPLICATE_SKIPPED') {
+        showToast(result.message, 'info');
+      } else {
+        showToast(`${result.message} Finalized bill remains saved.`, 'error');
+      }
+
+      return result;
     },
     [showToast]
   );
@@ -289,14 +347,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={contextValue}>
       <div id="app-root-shell">{children}</div>
       <div id="receipt-print-portal" aria-hidden="true">
-        {printDoc && (
-          <ReceiptTemplate
-            restaurant={printDoc.restaurant}
-            bill={printDoc.bill}
-            items={printDoc.items}
-            isTestPrint={printDoc.isTestPrint}
-          />
-        )}
+        {printDoc &&
+          Array.from({
+            length: Math.max(1, Math.min(5, printDoc.restaurant.printCopies ?? 1)),
+          }).map((_, copyIdx) => (
+            <div
+              key={copyIdx}
+              className={`thermal-print-copy ${
+                printDoc.restaurant.receiptPaperWidth === '58mm'
+                  ? 'print-width-58'
+                  : 'print-width-80'
+              }`}
+            >
+              <ReceiptTemplate
+                restaurant={printDoc.restaurant}
+                bill={printDoc.bill}
+                items={printDoc.items}
+                isTestPrint={printDoc.isTestPrint}
+              />
+            </div>
+          ))}
       </div>
     </AuthContext.Provider>
   );

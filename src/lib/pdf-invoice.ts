@@ -1,5 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { bpsToPercentString, formatDateTimeInTz } from './currency';
+import type { VirtualRenderedReceipt } from './escpos-engine';
+import { encodeCode128B, generateQrMatrix } from './thermal-codes';
 import type { PublicDigitalReceipt, ReceiptDocument } from './types';
 
 function formatPdfMoney(paise: number, currency = 'INR'): string {
@@ -326,7 +328,7 @@ export function downloadReceiptPdf(receiptDoc: ReceiptDocument) {
   generateInvoicePdf(
     {
       restaurantName: restaurant.name,
-      restaurantAddress: restaurant.address,
+      restaurantAddress: restaurant.showReceiptAddress !== false ? restaurant.address : null,
       restaurantPhone: restaurant.showPhoneOnReceipt !== false ? restaurant.phone : null,
       restaurantGstin: restaurant.showGstinOnReceipt !== false ? restaurant.gstin : null,
       restaurantFssai: restaurant.showFssaiOnReceipt !== false ? restaurant.fssaiNumber : null,
@@ -433,4 +435,166 @@ export function downloadPublicReceiptPdf(receipt: PublicDigitalReceipt) {
     },
     `Kanak-Invoice-${billNo}.pdf`
   );
+}
+
+/**
+ * Generates an exact 58mm or 80mm thermal roll PDF matching the virtual ESC/POS interpreter output
+ * (never A4 whitespace), preserving monospaced columns, logos, QR codes, and barcodes.
+ */
+export function buildThermalReceiptPdfDocument(
+  rendered: VirtualRenderedReceipt,
+  options?: {
+    logoDataUrl?: string | null;
+    marginMm?: number;
+  }
+): jsPDF {
+  const paperWidthMm = rendered.paperWidth === '58mm' ? 58 : 80;
+  const marginMm = Math.max(1.5, Math.min(6, options?.marginMm ?? 3));
+  const usableWidthMm = paperWidthMm - marginMm * 2;
+  const baseFontPt = rendered.paperWidth === '58mm' ? 7.2 : 8.4;
+
+  let estimatedHeightMm = marginMm * 2 + 8;
+  for (const line of rendered.lines) {
+    if (line.kind === 'QR') estimatedHeightMm += 26;
+    else if (line.kind === 'BARCODE') estimatedHeightMm += 15;
+    else if (line.kind === 'LOGO') estimatedHeightMm += 13;
+    else if (line.kind === 'CUT') estimatedHeightMm += 6;
+    else if (line.kind === 'BLANK') estimatedHeightMm += 2.6;
+    else estimatedHeightMm += line.doubleHeight ? 5.2 : 3.4;
+  }
+  const pageHeightMm = Math.max(60, Math.ceil(estimatedHeightMm));
+
+  const doc = new jsPDF({
+    unit: 'mm',
+    format: [paperWidthMm, pageHeightMm],
+    orientation: 'portrait',
+  });
+
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 0, paperWidthMm, pageHeightMm, 'F');
+  doc.setTextColor(0, 0, 0);
+
+  let y = marginMm + 3;
+
+  for (const line of rendered.lines) {
+    if (line.kind === 'BLANK') {
+      y += 2.4;
+      continue;
+    }
+
+    if (line.kind === 'CUT') {
+      y += 1.5;
+      doc.setDrawColor(140);
+      doc.setLineDashPattern([1.2, 1.2], 0);
+      doc.line(marginMm, y, paperWidthMm - marginMm, y);
+      doc.setLineDashPattern([], 0);
+      y += 4;
+      continue;
+    }
+
+    if (line.kind === 'LOGO') {
+      if (options?.logoDataUrl && options.logoDataUrl.startsWith('data:image/')) {
+        try {
+          const logoW = Math.min(20, usableWidthMm * 0.45);
+          const logoH = 10;
+          doc.addImage(options.logoDataUrl, 'PNG', (paperWidthMm - logoW) / 2, y, logoW, logoH);
+          y += logoH + 2;
+          continue;
+        } catch {
+          // Fallback cleanly to box header if data URI decode fails
+        }
+      }
+      doc.setFont('courier', 'bold');
+      doc.setFontSize(baseFontPt);
+      doc.text('[LOGO]', paperWidthMm / 2, y + 3, { align: 'center' });
+      y += 6;
+      continue;
+    }
+
+    if (line.kind === 'QR' && line.payload) {
+      const matrix = generateQrMatrix(line.payload);
+      const qrSizeMm = rendered.paperWidth === '58mm' ? 20 : 24;
+      const moduleSize = qrSizeMm / matrix.length;
+      const startX = (paperWidthMm - qrSizeMm) / 2;
+      doc.setFillColor(0, 0, 0);
+      for (let r = 0; r < matrix.length; r++) {
+        for (let c = 0; c < matrix.length; c++) {
+          if (matrix[r][c]) {
+            doc.rect(startX + c * moduleSize, y + r * moduleSize, moduleSize, moduleSize, 'F');
+          }
+        }
+      }
+      y += qrSizeMm + 3;
+      continue;
+    }
+
+    if (line.kind === 'BARCODE' && line.payload) {
+      const { bars, totalModules } = encodeCode128B(line.payload);
+      const barWidthMm = Math.min(usableWidthMm, rendered.paperWidth === '58mm' ? 46 : 62);
+      const modW = barWidthMm / totalModules;
+      const startX = (paperWidthMm - barWidthMm) / 2;
+      const barH = 9;
+      doc.setFillColor(0, 0, 0);
+      for (const bar of bars) {
+        doc.rect(startX + bar.x * modW, y, bar.w * modW, barH, 'F');
+      }
+      doc.setFont('courier', 'normal');
+      doc.setFontSize(6.5);
+      doc.text(line.payload, paperWidthMm / 2, y + barH + 2.5, { align: 'center' });
+      y += barH + 5;
+      continue;
+    }
+
+    if (line.kind === 'SEPARATOR') {
+      doc.setDrawColor(40);
+      doc.setLineDashPattern([0.8, 0.8], 0);
+      doc.line(marginMm, y - 0.8, paperWidthMm - marginMm, y - 0.8);
+      doc.setLineDashPattern([], 0);
+      y += 3;
+      continue;
+    }
+
+    // Normal or styled thermal text
+    const safeAsciiText = line.text.replace(/₹/g, 'Rs.');
+    const fontSize = line.doubleHeight || line.doubleWidth ? baseFontPt + 2.2 : baseFontPt;
+    doc.setFont('courier', line.bold ? 'bold' : 'normal');
+    doc.setFontSize(fontSize);
+
+    const alignOption: 'left' | 'center' | 'right' =
+      line.align === 'CENTER' ? 'center' : line.align === 'RIGHT' ? 'right' : 'left';
+    const xPos =
+      alignOption === 'center'
+        ? paperWidthMm / 2
+        : alignOption === 'right'
+          ? paperWidthMm - marginMm
+          : marginMm;
+
+    doc.text(safeAsciiText, xPos, y, { align: alignOption });
+
+    if (line.underline) {
+      const approxWidth = Math.min(usableWidthMm, doc.getTextWidth(safeAsciiText));
+      const ulStart =
+        alignOption === 'center'
+          ? xPos - approxWidth / 2
+          : alignOption === 'right'
+            ? xPos - approxWidth
+            : xPos;
+      doc.setDrawColor(0);
+      doc.line(ulStart, y + 0.6, ulStart + approxWidth, y + 0.6);
+    }
+
+    const extraLineMm = line.lineSpacing > 30 ? (line.lineSpacing - 30) * 0.05 : 0;
+    y += (line.doubleHeight ? 4.8 : 3.4) + extraLineMm;
+  }
+
+  return doc;
+}
+
+export function downloadThermalReceiptPdf(
+  rendered: VirtualRenderedReceipt,
+  filename: string,
+  options?: { logoDataUrl?: string | null; marginMm?: number }
+) {
+  const doc = buildThermalReceiptPdfDocument(rendered, options);
+  doc.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
 }
